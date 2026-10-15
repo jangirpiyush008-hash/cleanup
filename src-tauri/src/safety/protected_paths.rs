@@ -69,9 +69,38 @@ impl ProtectedPaths {
             }
         }
 
-        // 3. Personal-home protected relative paths.
+        // 3. Personal-home protected paths — two tiers:
+        //
+        //    FOLDERS: can't delete the folder itself, can't delete an ancestor,
+        //      but scanners CAN target items inside (e.g. a Docker cache dir
+        //      inside Library/Containers, a VS Code cache dir inside
+        //      Library/Application Support).
+        //
+        //    SUBTREES: can't delete the folder, can't delete an ancestor, AND
+        //      can't delete anything inside. Reserved for user content and
+        //      security-critical data: Documents, Desktop, Mail, Keychains,
+        //      .ssh/.gnupg/.aws, WhatsApp subtrees, etc.
+        //
+        //    The SUBTREE rule is what blocks e.g.
+        //      ~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite
+        //    from being deleted even though its parent (Group Containers) is only
+        //    a FOLDER-tier protection.
         let home = Self::home();
-        for rel in Self::personal_relative() {
+
+        for rel in Self::protected_subtrees() {
+            let full = home.join(rel);
+            if canon == full {
+                return Verdict::Blocked(format!("Personal data is protected (~/{}).", rel));
+            }
+            if is_ancestor_of(&canon, &full) {
+                return Verdict::Blocked(format!("Refusing to delete an ancestor of ~/{}.", rel));
+            }
+            if is_within(&canon, &full) {
+                return Verdict::Blocked(format!("Path is inside protected subtree ~/{}.", rel));
+            }
+        }
+
+        for rel in Self::protected_folders() {
             let full = home.join(rel);
             if canon == full {
                 return Verdict::Blocked(format!("Personal folder is protected (~/{}).", rel));
@@ -79,6 +108,8 @@ impl ProtectedPaths {
             if is_ancestor_of(&canon, &full) {
                 return Verdict::Blocked(format!("Refusing to delete an ancestor of ~/{}.", rel));
             }
+            // Items INSIDE a protected folder are allowed — scanners target
+            // specific sub-caches here (Docker, VS Code, iOS backups, etc.).
         }
 
         // 4. Home directory itself.
@@ -137,28 +168,48 @@ impl ProtectedPaths {
         &["/", "/etc", "/usr", "/bin", "/sbin", "/var", "/root", "/opt"]
     }
 
+    /// Subtree-protected: cannot delete the folder, an ancestor, OR any
+    /// path INSIDE. Reserved for user content and security-critical data.
     #[cfg(target_os = "macos")]
-    fn personal_relative() -> &'static [&'static str] {
+    fn protected_subtrees() -> &'static [&'static str] {
         &[
-            "Documents", "Desktop", "Downloads", "Pictures", "Movies",
-            "Music", "Public",
+            // User content
+            "Documents", "Desktop", "Pictures", "Movies", "Music", "Public",
+            // Mail / messaging / identity / credentials
+            "Library/Mail", "Library/Messages", "Library/Keychains",
+            "Library/Passwords", "Library/Cookies",
+            "Library/Reminders", "Library/Calendars", "Library/AddressBook",
+            "Library/Sync Services",
+            // Cloud sync (iCloud Drive etc.)
+            "Library/CloudStorage",
+            ".ssh", ".gnupg", ".aws",
+            // WhatsApp — chats, media, iCloud backup archives
+            "Library/Group Containers/group.net.whatsapp.WhatsApp.shared",
+            "Library/Containers/net.whatsapp.WhatsApp",
+            "Library/Mobile Documents/57T9237FN3~net~whatsapp~WhatsApp",
+        ]
+    }
+    /// Folder-protected: cannot delete the folder or an ancestor, but
+    /// scanners MAY target specific items INSIDE (e.g. app cache subdirs
+    /// inside Library/Application Support).
+    #[cfg(target_os = "macos")]
+    fn protected_folders() -> &'static [&'static str] {
+        &[
+            "Downloads",
             "Library/Application Support", "Library/Containers",
-            "Library/Group Containers", "Library/Mail",
-            "Library/Messages", "Library/Keychains",
-            "Library/Mobile Documents", "Library/CloudStorage",
+            "Library/Group Containers",
+            "Library/Mobile Documents",
             "Library/PersonalAssistant", "Library/Preferences",
-            "Library/Safari", "Library/Cookies", "Library/Passwords",
-            "Library/Sync Services", "Library/Reminders",
-            "Library/Calendars", "Library/AddressBook",
-            ".ssh", ".gnupg", ".aws", ".config",
+            "Library/Safari",
+            ".config",
         ]
     }
 
     #[cfg(target_os = "windows")]
-    fn personal_relative() -> &'static [&'static str] {
+    fn protected_subtrees() -> &'static [&'static str] {
         &[
-            "Documents", "Desktop", "Downloads", "Pictures", "Videos",
-            "Music", "Contacts", "Favorites", "Links",
+            "Documents", "Desktop", "Pictures", "Videos", "Music",
+            "Contacts", "Favorites", "Links",
             "OneDrive",
             "AppData\\Roaming\\Microsoft\\Windows\\Cookies",
             "AppData\\Roaming\\Microsoft\\Signatures",
@@ -169,11 +220,19 @@ impl ProtectedPaths {
             ".ssh", ".gnupg", ".aws",
         ]
     }
+    #[cfg(target_os = "windows")]
+    fn protected_folders() -> &'static [&'static str] {
+        &["Downloads"]
+    }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    fn personal_relative() -> &'static [&'static str] {
-        &["Documents", "Desktop", "Downloads", "Pictures", "Videos",
-          "Music", ".ssh", ".gnupg", ".config"]
+    fn protected_subtrees() -> &'static [&'static str] {
+        &["Documents", "Desktop", "Pictures", "Videos", "Music",
+          ".ssh", ".gnupg"]
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    fn protected_folders() -> &'static [&'static str] {
+        &["Downloads", ".config"]
     }
 }
 
@@ -287,5 +346,72 @@ mod tests {
         expect_blocked("C:\\");
         expect_blocked("C:\\Windows");
         expect_blocked("C:\\Program Files");
+    }
+
+    // ─── WhatsApp protection (critical) ─────────────────────────
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whatsapp_shared_blocked() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Group Containers/group.net.whatsapp.WhatsApp.shared");
+        expect_blocked(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whatsapp_container_blocked() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Containers/net.whatsapp.WhatsApp");
+        expect_blocked(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whatsapp_icloud_backup_blocked() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Mobile Documents/57T9237FN3~net~whatsapp~WhatsApp");
+        expect_blocked(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whatsapp_chatstorage_blocked() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite");
+        expect_blocked(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whatsapp_media_archive_blocked() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Mobile Documents/57T9237FN3~net~whatsapp~WhatsApp/Accounts/foo/Media.tar");
+        expect_blocked(p.to_string_lossy().as_ref());
+    }
+
+    // Regression guard: folder-tier protection must still allow scanners to
+    // target children (Docker's own cache, VS Code's cache, iOS backups).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn docker_cache_inside_containers_allowed() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw");
+        expect_ok(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn vscode_cache_inside_app_support_allowed() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Application Support/Code/CachedData");
+        expect_ok(p.to_string_lossy().as_ref());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ios_backup_inside_app_support_allowed() {
+        let home = ProtectedPaths::home();
+        let p = home.join("Library/Application Support/MobileSync/Backup/abc123");
+        expect_ok(p.to_string_lossy().as_ref());
     }
 }

@@ -140,5 +140,6 @@ pub async fn app_meta() -> HashMap<String, String> {
     m.insert("arch".into(), std::env::consts::ARCH.into());
     m.insert("home".into(), platform::home().to_string_lossy().into_owned());
     m.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+    m.insert("scanner_count".into(), all_scanners().len().to_string());
     m
 }

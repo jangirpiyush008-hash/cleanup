@@ -21,6 +21,10 @@ src-tauri/WixTools/
 # Distribution outputs
 dist/
 build/
+*.dmg
+*.msi
+*.exe
+*.apk
 
 # Landing-page downloads mirror — populated by Docker build via curl.
 landing/downloads/

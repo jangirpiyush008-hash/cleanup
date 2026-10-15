@@ -19,9 +19,9 @@ COPY landing ./landing
 # landed in landing/downloads/, so the corresponding button on the site
 # lights up automatically the moment the file is present.
 
-ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.1.0/MacCleanup-0.1.0-universal.dmg
-ARG WIN_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.1.0/MacCleanup-v0.1.0-x64-setup.exe
-ARG APK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.1.0/MacCleanup-v0.1.0-universal.apk
+ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-0.2.0-universal.dmg
+ARG WIN_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-x64-setup.exe
+ARG APK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-universal.apk
 
 RUN mkdir -p landing/downloads && \
     ( curl -fsSL "$MAC_URL" -o "landing/downloads/$(basename "$MAC_URL")" && echo "✓ Mac"        ) || echo "· Mac asset not yet published" && \

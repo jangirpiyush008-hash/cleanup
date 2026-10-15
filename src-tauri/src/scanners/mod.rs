@@ -16,6 +16,8 @@ pub mod docker;
 pub mod ios_backups;
 pub mod editor_cache;
 pub mod large_files;
+pub mod uv_cache;
+pub mod whatsapp_protected;
 
 pub struct ScanOutcome {
     pub items: Vec<ScanItem>,
@@ -43,5 +45,7 @@ pub fn all_scanners() -> Vec<Box<dyn Scanner>> {
         Box::new(ios_backups::IosBackupsScanner),
         Box::new(editor_cache::EditorCacheScanner),
         Box::new(large_files::LargeFilesScanner),
+        Box::new(uv_cache::UvCacheScanner),
+        Box::new(whatsapp_protected::WhatsAppProtectedScanner),
     ]
 }
