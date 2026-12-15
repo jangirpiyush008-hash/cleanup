@@ -236,6 +236,73 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 6: Browser data scanner ────────────────────────────────
+
+/// Same semantic tiers as everywhere else, named for browser domain
+/// clarity. Kept as a distinct enum from `WhatsAppClass` / `MessagingDataClass`
+/// so the browser report's stable shape is independent.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserDataClass {
+    Protected,
+    Review,
+    Safe,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserDataItem {
+    pub category: String,    // "cache" | "cookies" | "history" | "passwords" | "storage" | "database" | "bookmarks" | "extensions" | "preferences" | "service-worker"
+    pub label: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
+    pub class: BrowserDataClass,
+    pub reason: String,
+    /// If this is a cookies store, we flag it so the frontend can show
+    /// the "clearing may log you out" warning even for the SAFE-tier
+    /// per-site cookie classification Phase 6b will add.
+    pub contains_session: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserProfileReport {
+    /// Human profile name — "Default", "Profile 1", "Guest", or the
+    /// Firefox profile dir name.
+    pub profile_name: String,
+    pub profile_path: String,
+    pub items: Vec<BrowserDataItem>,
+    pub totals: BrowserTotals,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BrowserTotals {
+    pub protected_bytes: u64,
+    pub review_bytes: u64,
+    pub safe_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserReport {
+    pub browser_id: String,      // "chrome" | "safari" | "firefox" | "arc" | "brave" | "edge"
+    pub browser_name: String,    // "Google Chrome" | ...
+    pub is_running: bool,
+    pub installed: bool,
+    pub profiles: Vec<BrowserProfileReport>,
+    pub roots_found: Vec<String>,
+    pub roots_skipped_permission: Vec<String>,
+    pub totals: BrowserTotals,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserDataReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub browsers: Vec<BrowserReport>,
+    pub coverage: CoverageReport,
+}
+
 // ─── Phase 5b: Messaging apps (shared types) ──────────────────────
 
 /// Reused by every messaging-app scanner (Phase 5b). Same semantics as

@@ -172,6 +172,40 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 7 (2026-12-16) — Phase 6 ✅ Browser data scanner
+
+**Shipped (macOS):**
+- 🟢 **7 browsers supported**: Chrome, Brave, Edge, Arc, Dia, Firefox, Safari. Each has its own `BrowserSpec` in the registry; adding a new Chromium-derived browser = one more entry.
+- 🟢 **Multi-profile discovery** — Chromium browsers enumerate `Default`, `Profile 1..N`, `Guest Profile` dynamically. Firefox walks `Profiles/*.default*`. Safari uses a single implicit profile. **On your Mac: 12 Arc profiles detected and reported separately.**
+- 🟢 **Classification per spec** — Passwords (`Login Data`, `logins.json`, `key4.db`) always Protected and **never opened or inspected**. Cookies always Protected with a `contains_session: true` flag so the UI shows "clearing may sign you out". History, Bookmarks, Favicons, Extensions, Local Storage, IndexedDB, Session Storage, Service Worker metadata, Web Data (autofill), Preferences → Protected. Chromium Cache / Code Cache / GPUCache / Media Cache / Service Worker CacheStorage / Crashpad → Safe.
+- 🟢 **Honest root reporting** — three states on `BrowserReport`:
+  - `installed: true` + non-empty profiles → confirmed present and measured
+  - `installed: false` + empty `roots_skipped_permission` → genuinely not installed
+  - `installed: false` + non-empty `roots_skipped_permission` → **unknown**, user needs to grant FDA
+  No silent "0 bytes" ever claimed when permission was refused.
+- 🟢 **Running-state detection** per browser. **Arc detected as running on live probe**; cleanup would be blocked.
+- 🟢 **Per-profile totals + browser-wide rollup** — `BrowserReport.totals` is the sum of its `BrowserProfileReport.totals`. Verified by `browser_totals_match_sum_of_profile_totals` test.
+- 🟢 **Verified live on your Mac** with `cargo run --example probe_browser`:
+  - **Arc**: 12 profiles, 839 MB total (688 MB Protected + 151 MB Safe).
+  - Profile 8 alone: 171 MB Extensions + 64 MB Service Worker cache (Safe).
+  - Chrome / Brave / Edge show `roots_skipped_permission` (modern macOS TCC gating their Application Support subdirs for third-party apps). Correctly labelled "unverified — grant FDA", not "not installed" or "empty".
+  - Firefox / Dia / Safari: honestly reported.
+
+**Deliberately deferred (Phase 6b):**
+- **Per-cookie expired-vs-active analysis** — would need `rusqlite` to open Cookies files read-only (Chromium) / `cookies.sqlite` (Firefox) / `.binarycookies` parsing (Safari). Spec default is "Expired cookies: Review", but this requires opening the files which we currently don't. Until Phase 6b, the Cookies file stays Protected as a whole with the `contains_session` flag — strictly safer than exposing cookies as a cleanup target before we can tell expired from live.
+- **Cookie first-party / third-party distinction** — same reason.
+- **Downloads folder** — intentionally not scanned by this module. Already covered by `LargeFilesScanner` as Protected personal data.
+
+**New / modified files:**
+- `src-tauri/src/models.rs` — `BrowserDataClass`, `BrowserDataItem`, `BrowserProfileReport`, `BrowserReport`, `BrowserDataReport`, `BrowserTotals`
+- `src-tauri/src/scanners/browser_data.rs` **(new, 440 LOC)** — 7-browser registry with shared `CHROMIUM_PROFILE_PATHS`, Firefox + Safari custom tables, multi-profile discovery, 7 unit tests
+- `src-tauri/src/scanners/mod.rs` — `pub mod browser_data`
+- `src-tauri/src/commands.rs` — `browser_data_report` Tauri command
+- `src-tauri/src/lib.rs` — registered command
+- `src-tauri/examples/probe_browser.rs` **(new)** — per-browser / per-profile live printer with permission-aware labels
+
+**Tests:** 52/52 passing (45 baseline + 7 new: every browser in registry, per-profile totals sum, browser totals match profile sum, passwords+cookies always Protected, cookies carry session flag, history/bookmarks/extensions/preferences never Safe, installed→at-least-one-profile).
+
 ### Session 6 (2026-12-16) — Phase 5b ✅ Messaging apps (Telegram/Discord/Slack/Teams/Zoom)
 
 **Shipped (macOS):**

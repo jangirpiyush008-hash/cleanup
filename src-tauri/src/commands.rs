@@ -290,6 +290,28 @@ pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
 /// as part of the main scan and blocks deletion at the ProtectedPaths
 /// layer; this command gives the Application Intelligence screen a
 /// detailed view so users can see where their WhatsApp GBs actually live.
+/// Phase 6: Per-browser, per-profile structured data report.
+/// Separate from the existing BrowserCacheScanner (which still runs as
+/// part of the main scan and classifies top-level cache dirs as cleanup
+/// candidates). This gives the Browser Cleaner screen a profile-aware
+/// breakdown across Chrome / Brave / Edge / Arc / Dia / Firefox / Safari.
+#[tauri::command]
+pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::browser_data::build(&ctx)
+    })
+    .await
+    .map_err(|e| format!("browser_data_report task failed: {}", e))
+}
+
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
 #[tauri::command]
 pub async fn messaging_report() -> Result<crate::models::MessagingReport, String> {
