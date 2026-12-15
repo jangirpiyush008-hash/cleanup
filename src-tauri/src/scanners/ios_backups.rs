@@ -1,6 +1,5 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// iPhone / iPad backups made through Finder or iTunes.
 /// ALWAYS classified as Protected — these are personal user data and this
@@ -14,12 +13,12 @@ impl Scanner for IosBackupsScanner {
     fn name(&self) -> &'static str { "iOS device backups" }
 
     #[cfg(not(target_os = "macos"))]
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         ScanOutcome { items: vec![], errors: vec![] }
     }
 
     #[cfg(target_os = "macos")]
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let mut items = Vec::new();
         let mut errors = Vec::new();
         let home = crate::platform::home();
@@ -27,7 +26,7 @@ impl Scanner for IosBackupsScanner {
         if !root.exists() {
             return ScanOutcome { items, errors };
         }
-        match measure_size(&root) {
+        match ctx.measured_size(&root) {
             Ok(size) if size >= 500 * 1024 * 1024 => {
                 items.push(ScanItem::new(
                     root.to_string_lossy().into_owned(),

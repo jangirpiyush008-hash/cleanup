@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Browser caches per platform. We target specific cache subdirectories —
 /// never the whole browser Application Support / AppData / profile folder
@@ -42,8 +41,11 @@ const TARGETS: &[Target] = &[];
 
 impl Scanner for BrowserCacheScanner {
     fn name(&self) -> &'static str { "Browser caches" }
+    fn runs_in(&self, mode: crate::models::ScanMode) -> bool {
+        matches!(mode, crate::models::ScanMode::Quick | crate::models::ScanMode::Deep | crate::models::ScanMode::FullSystem)
+    }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -51,7 +53,7 @@ impl Scanner for BrowserCacheScanner {
         for t in TARGETS {
             let full = home.join(t.subpath);
             if !full.exists() { continue; }
-            match measure_size(&full) {
+            match ctx.measured_size(&full) {
                 Ok(size) if size >= 20 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         full.to_string_lossy().into_owned(),

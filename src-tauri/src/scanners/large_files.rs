@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
 use crate::safety::protected_paths::{ProtectedPaths, Verdict};
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Files larger than THRESHOLD_BYTES anywhere under $HOME.
 /// EVERY match is classified as REVIEW — a large file is not junk.
@@ -20,7 +19,7 @@ const THRESHOLD_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
 impl Scanner for LargeFilesScanner {
     fn name(&self) -> &'static str { "Large files" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let mut items = Vec::new();
         let mut errors = Vec::new();
         let home = crate::platform::home();
@@ -70,7 +69,7 @@ impl Scanner for LargeFilesScanner {
                 let size = if md.is_file() {
                     md.len()
                 } else if md.is_dir() {
-                    match measure_size(&path) {
+                    match ctx.measured_size(&path) {
                         Ok(s) => s,
                         Err(_) => continue,
                     }

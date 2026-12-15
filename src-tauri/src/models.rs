@@ -120,12 +120,64 @@ fn md5_ish(s: &str) -> u128 {
     h
 }
 
+/// Which family of locations a scan walks. The frontend picks one.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScanMode {
+    /// Fast, high-signal scanners only — browser caches, npm, temp, logs.
+    Quick,
+    /// All built-in scanners.
+    Deep,
+    /// Deep + extended personal-directory walks (future: deeper walks).
+    FullSystem,
+    /// Scanners that accept a user-selected folder root.
+    CustomFolder,
+    /// Scanners pointed at a mounted external volume.
+    ExternalDrive,
+}
+
+impl Default for ScanMode {
+    fn default() -> Self { ScanMode::Deep }
+}
+
+impl ScanMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            ScanMode::Quick => "Quick scan",
+            ScanMode::Deep => "Deep scan",
+            ScanMode::FullSystem => "Full system scan",
+            ScanMode::CustomFolder => "Custom folder",
+            ScanMode::ExternalDrive => "External drive",
+        }
+    }
+}
+
+/// Honest accounting of what the scan actually inspected vs. skipped vs.
+/// couldn't reach. Satisfies the spec's "do not interpret errors as empty
+/// directories" rule — if we didn't inspect something, we say so.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CoverageReport {
+    pub paths_discovered: usize,
+    pub paths_inspected: usize,
+    pub paths_skipped_permission: usize,
+    pub paths_skipped_other: usize,
+    pub bytes_accounted: u64,
+    pub elapsed_ms: u64,
+    pub scanners_run: Vec<String>,
+    pub scanners_cancelled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ScanReport {
+    /// Stable identifier for this scan — the cleanup command must receive
+    /// this back so stale selections from a previous scan are rejected.
+    pub session_id: String,
+    pub mode: ScanMode,
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub finished_at: chrono::DateTime<chrono::Utc>,
     pub items: Vec<ScanItem>,
     pub errors: Vec<ScanError>,
+    pub coverage: CoverageReport,
     pub volume_total: u64,
     pub volume_free: u64,
     pub volume_used: u64,
@@ -146,6 +198,10 @@ pub struct ScanError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanupRequest {
+    /// Must match the `session_id` of the current scan report. The backend
+    /// rejects the cleanup if this doesn't line up — prevents acting on a
+    /// stale selection from a previous scan.
+    pub session_id: String,
     pub item_ids: Vec<String>,
 }
 
@@ -183,6 +239,18 @@ pub struct VolumeStats {
 /// Progress event emitted while scanning.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanProgress {
+    pub session_id: String,
     pub current_scanner: String,
     pub items_found_so_far: usize,
+    pub elapsed_ms: u64,
+    pub finished: bool,
+}
+
+/// The request payload the frontend sends to start a scan.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ScanRequest {
+    #[serde(default)]
+    pub mode: ScanMode,
+    /// Required for `CustomFolder` and `ExternalDrive` modes.
+    pub root: Option<String>,
 }

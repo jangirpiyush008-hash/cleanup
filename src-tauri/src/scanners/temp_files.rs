@@ -1,6 +1,5 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// System temp directories the current user owns. Never /tmp entries the
 /// user doesn't own (checked at delete time by ProtectedPaths).
@@ -8,8 +7,11 @@ pub struct TempFilesScanner;
 
 impl Scanner for TempFilesScanner {
     fn name(&self) -> &'static str { "Temporary files" }
+    fn runs_in(&self, mode: crate::models::ScanMode) -> bool {
+        matches!(mode, crate::models::ScanMode::Quick | crate::models::ScanMode::Deep | crate::models::ScanMode::FullSystem)
+    }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let mut items = Vec::new();
         let mut errors = Vec::new();
 
@@ -37,7 +39,7 @@ impl Scanner for TempFilesScanner {
                     per_dir_total = per_dir_total.saturating_add(if md.is_file() {
                         md.len()
                     } else {
-                        measure_size(&entry.path()).unwrap_or(0)
+                        ctx.measured_size(&entry.path()).unwrap_or(0)
                     });
                 }
             }

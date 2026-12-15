@@ -1,6 +1,5 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Code editor caches — VS Code, Cursor, Windsurf, Sublime, JetBrains
 /// IDEs (IntelliJ, PyCharm, WebStorm, etc.). These pile up quickly with
@@ -122,7 +121,7 @@ const TARGETS: &[Target] = &[];
 impl Scanner for EditorCacheScanner {
     fn name(&self) -> &'static str { "Code editors" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = crate::platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -130,7 +129,7 @@ impl Scanner for EditorCacheScanner {
         for t in TARGETS {
             let full = home.join(t.subpath);
             if !full.exists() { continue; }
-            match measure_size(&full) {
+            match ctx.measured_size(&full) {
                 Ok(size) if size >= 100 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         full.to_string_lossy().into_owned(),

@@ -18,6 +18,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::volume_stats,
             commands::scan,
+            commands::cancel_scan,
             commands::is_app_running,
             commands::cleanup,
             commands::open_trash,

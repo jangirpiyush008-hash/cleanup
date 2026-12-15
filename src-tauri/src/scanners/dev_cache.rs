@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Developer tool caches. Each is optional — we only surface it if
 /// present with meaningful size. Every one is classified as Review
@@ -137,7 +136,7 @@ const TARGETS: &[Target] = &[];
 impl Scanner for DevCacheScanner {
     fn name(&self) -> &'static str { "Developer caches" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -145,7 +144,7 @@ impl Scanner for DevCacheScanner {
         for t in TARGETS {
             let full = home.join(t.subpath);
             if !full.exists() { continue; }
-            match measure_size(&full) {
+            match ctx.measured_size(&full) {
                 Ok(size) if size >= 100 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         full.to_string_lossy().into_owned(),

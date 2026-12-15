@@ -1,8 +1,17 @@
 // Every category has a Scanner. Scanners are read-only, side-effect free,
 // and return ScanItems + optional ScanErrors. Failures never abort the
 // whole scan — one bad path is one skipped entry, not a crash.
+//
+// Phase 2 changes:
+// - Every scanner now receives a `&ScanContext` giving it cancellation,
+//   a shared size cache, and coverage counters.
+// - Scanners declare which `ScanMode`s they participate in via
+//   `runs_in`. Default: Deep + FullSystem.
 
-use crate::models::{ScanError, ScanItem};
+use crate::models::{ScanError, ScanItem, ScanMode};
+
+pub mod context;
+pub use context::ScanContext;
 
 pub mod npm_cache;
 pub mod browser_cache;
@@ -26,11 +35,17 @@ pub struct ScanOutcome {
 
 pub trait Scanner: Send + Sync {
     fn name(&self) -> &'static str;
-    fn scan(&self) -> ScanOutcome;
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome;
+
+    /// Which modes this scanner runs in. Default: Deep + FullSystem.
+    /// Quick-mode scanners override to add `ScanMode::Quick`.
+    fn runs_in(&self, mode: ScanMode) -> bool {
+        matches!(mode, ScanMode::Deep | ScanMode::FullSystem)
+    }
 }
 
-/// The registered set of scanners the app runs by default.
-/// Add a new scanner: implement Scanner, then append here.
+/// Every scanner, in registration order. Used by `scanners_for_mode`.
+/// Adding a new scanner: implement Scanner, then append here.
 pub fn all_scanners() -> Vec<Box<dyn Scanner>> {
     vec![
         Box::new(npm_cache::NpmCacheScanner),
@@ -48,4 +63,44 @@ pub fn all_scanners() -> Vec<Box<dyn Scanner>> {
         Box::new(uv_cache::UvCacheScanner),
         Box::new(whatsapp_protected::WhatsAppProtectedScanner),
     ]
+}
+
+pub fn scanners_for_mode(mode: ScanMode) -> Vec<Box<dyn Scanner>> {
+    all_scanners().into_iter().filter(|s| s.runs_in(mode)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deep_mode_runs_every_scanner() {
+        assert_eq!(scanners_for_mode(ScanMode::Deep).len(), all_scanners().len());
+    }
+
+    #[test]
+    fn full_system_mode_runs_every_scanner() {
+        assert_eq!(scanners_for_mode(ScanMode::FullSystem).len(), all_scanners().len());
+    }
+
+    #[test]
+    fn quick_mode_includes_fast_scanners_only() {
+        let names: Vec<&'static str> = scanners_for_mode(ScanMode::Quick)
+            .iter()
+            .map(|s| s.name())
+            .collect();
+        // At least npm, browser, temp, logs must be in Quick.
+        assert!(names.iter().any(|n| n.contains("npm")), "quick must include npm");
+        assert!(names.iter().any(|n| n.contains("Browser")), "quick must include browser caches");
+        assert!(names.iter().any(|n| n.contains("Temp") || n.contains("temp")), "quick must include temp");
+        assert!(names.iter().any(|n| n.contains("Log") || n.contains("log")), "quick must include logs");
+        // Heavy scanners (duplicates, large files, xcode sims) must NOT be in Quick.
+        assert!(!names.iter().any(|n| n.contains("Large")), "Quick must not include Large files");
+        assert!(!names.iter().any(|n| n.contains("simulator") || n.contains("Xcode")),
+            "Quick must not include Xcode simulators");
+        assert!(!names.iter().any(|n| n.contains("Docker") || n.contains("docker")),
+            "Quick must not include Docker");
+        // And Quick must be a strict subset of Deep.
+        assert!(scanners_for_mode(ScanMode::Quick).len() < scanners_for_mode(ScanMode::Deep).len());
+    }
 }

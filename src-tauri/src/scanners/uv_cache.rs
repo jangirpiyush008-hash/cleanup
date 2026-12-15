@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Python `uv` cache. uv re-downloads/re-builds on demand.
 /// On macOS the default is `~/.cache/uv/`. uv respects `UV_CACHE_DIR`
@@ -11,7 +10,7 @@ pub struct UvCacheScanner;
 impl Scanner for UvCacheScanner {
     fn name(&self) -> &'static str { "uv cache" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
 
         // Primary candidate: UV_CACHE_DIR env, if set and under HOME.
@@ -31,7 +30,7 @@ impl Scanner for UvCacheScanner {
 
         for candidate in candidates {
             if !candidate.exists() { continue; }
-            match measure_size(&candidate) {
+            match ctx.measured_size(&candidate) {
                 Ok(size) if size >= 10 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         candidate.to_string_lossy().into_owned(),

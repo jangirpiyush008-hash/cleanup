@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Application logs the user owns. macOS: ~/Library/Logs.
 /// Windows: no comparable single directory — we skip.
@@ -9,8 +8,11 @@ pub struct LogsScanner;
 
 impl Scanner for LogsScanner {
     fn name(&self) -> &'static str { "Application logs" }
+    fn runs_in(&self, mode: crate::models::ScanMode) -> bool {
+        matches!(mode, crate::models::ScanMode::Quick | crate::models::ScanMode::Deep | crate::models::ScanMode::FullSystem)
+    }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -24,7 +26,7 @@ impl Scanner for LogsScanner {
             return ScanOutcome { items, errors };
         }
 
-        match measure_size(&logs_root) {
+        match ctx.measured_size(&logs_root) {
             Ok(size) if size >= 100 * 1024 * 1024 => {
                 items.push(ScanItem::new(
                     logs_root.to_string_lossy().into_owned(),

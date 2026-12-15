@@ -1,6 +1,5 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Docker Desktop data. On both platforms the "vm" disk image (`Docker.raw`
 /// on macOS, `ext4.vhdx` on Windows) grows to whatever the container disk
@@ -14,7 +13,7 @@ pub struct DockerScanner;
 impl Scanner for DockerScanner {
     fn name(&self) -> &'static str { "Docker" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let mut items = Vec::new();
         let mut errors = Vec::new();
         let home = crate::platform::home();
@@ -56,7 +55,7 @@ impl Scanner for DockerScanner {
 
         for (path, label, expl, risk) in targets {
             if !path.exists() { continue; }
-            match measure_size(&path) {
+            match ctx.measured_size(&path) {
                 Ok(size) if size >= 500 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         path.to_string_lossy().into_owned(),

@@ -23,7 +23,9 @@ tokio            = { version = "1", features = ["rt-multi-thread", "macros", "sy
 trash            = "5"                # cross-platform Trash / Recycle Bin
 dirs             = "5"                # cross-platform home / cache dirs
 walkdir          = "2"
+rayon            = "1.10"             # bounded parallelism across scanners
 sysinfo          = "0.31"             # process detection
+uuid             = { version = "1", features = ["v4"] } # scan session IDs
 thiserror        = "1"
 chrono           = { version = "0.4", features = ["serde"] }
 

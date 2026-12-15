@@ -172,6 +172,36 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 2 (2026-12-15) — Phase 2 ✅ Filesystem discovery & coverage engine
+
+**Shipped:**
+- 🟢 **Scan-session IDs** — every scan gets a UUID; `cleanup` rejects selections from a different session. Pulls part of the Phase 10 safety fix forward since it's a one-line win while touching the scan command anyway.
+- 🟢 **Scan modes** — `Quick | Deep | FullSystem | CustomFolder | ExternalDrive` with mode-aware scanner registry (`scanners_for_mode`). Quick runs only 4 fast/high-signal scanners (npm, browser, temp, logs).
+- 🟢 **Shared size cache** — `ctx.measured_size(&path)` caches per-scan. A 100-GB folder measured twice by two scanners is walked once.
+- 🟢 **Coverage report** — `paths_discovered / paths_inspected / paths_skipped_permission / paths_skipped_other / bytes_accounted / elapsed_ms / scanners_run / scanners_cancelled` returned on every scan. Satisfies the spec's "do not interpret errors as empty directories" rule.
+- 🟢 **Cancellation** — `cancel_scan` Tauri command flips an `Arc<AtomicBool>` the context reads. In-flight scanners complete the current path then return what they have.
+- 🟢 **Bounded parallelism** — scanners run via `rayon::par_iter` inside one `spawn_blocking` instead of sequentially. 14 scanners → N-core utilization.
+- 🟢 **Live progress events** — `mc:scan-progress` Tauri event with `{session_id, current_scanner, items_found_so_far, elapsed_ms, finished}`. Frontend subscribes and updates the scanning view in real time instead of showing canned "Preparing…".
+- 🟢 **🔴→🟢 Google Fonts leak removed** — `src/index.html` no longer loads `fonts.googleapis.com` / `fonts.gstatic.com`. CSS already had `system-ui` / `sans-serif` / `monospace` fallbacks, so the app renders with the system font stack. Phase 11 will bundle local WOFF2.
+
+**New / modified files:**
+- `src-tauri/Cargo.toml` — added `rayon 1.10`, `uuid 1` (v4 feature)
+- `src-tauri/src/models.rs` — `ScanMode`, `CoverageReport`, `ScanRequest`, `session_id` on `ScanReport` and `CleanupRequest`, richer `ScanProgress`
+- `src-tauri/src/scanners/context.rs` **(new, 165 LOC)** — `ScanContext` + 3 unit tests
+- `src-tauri/src/scanners/mod.rs` — new trait signature, `scanners_for_mode`, 3 unit tests
+- All 14 scanner files — `fn scan(&self, ctx: &ScanContext)`, `ctx.measured_size()` replaces direct `measure_size()`, 4 scanners (`npm_cache`, `browser_cache`, `temp_files`, `logs`) opt into Quick mode via `runs_in`
+- `src-tauri/src/commands.rs` — rewritten `scan` with mode + session_id + cancel + progress events, new `cancel_scan` command, `cleanup` now enforces `session_id` match
+- `src-tauri/src/lib.rs` — registered `cancel_scan` in invoke handler
+- `src/main.js` — `scanMode` + `scanRoot` + `scanLive` state, `cancel-scan` action, Tauri event listener (`wireScanProgress`), cleanup payload includes `session_id`
+- `src/index.html` — stripped Google Fonts CDN links
+
+**Tests:** 27/27 passing (21 baseline + 3 context + 3 mode registry). Baseline tests all still green. Clean compile in 12s on the delta.
+
+**Known limitations (deferred to later phases):**
+- `CustomFolder` / `ExternalDrive` modes validate the `root` arg and route it into the `ScanContext`, but **no scanner yet reads `ctx.custom_root`**. Phase 9 (storage explorer) is the first scanner to use it.
+- Frontend doesn't yet have a scan-mode selector UI or a cancel button. Added state fields + action handlers so Phase 11 UI can wire them directly without re-touching this logic.
+- Scanner-internal cancellation is coarse — a scanner only honours `ctx.is_cancelled()` if it has an obvious loop. Most 14 scanners are single-path reads, so they complete in sub-second; coarse cancellation is fine for Phase 2. Phase 2 addendum: add explicit `is_cancelled()` checks inside `LargeFilesScanner` and `AppCacheScanner` where multi-path loops exist. Flagged for Phase 9.
+
 ### Session 1 (2026-12-15) — Phase 1
 - ✅ Cloned repo to `/Users/piyushjangir/Documents/MacCleaner-work/cleanup`
 - ✅ Read all critical safety modules (`protected_paths`, `deletion`, `command_validator`)

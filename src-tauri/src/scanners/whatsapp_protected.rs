@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// WhatsApp data footprint — reported as PROTECTED, never as a cleanup
 /// candidate. The purpose of this scanner is to surface the sizes so the
@@ -39,7 +38,7 @@ const WHATSAPP_PATHS: &[(&str, &str, &str)] = &[];
 impl Scanner for WhatsAppProtectedScanner {
     fn name(&self) -> &'static str { "whatsapp protected" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -47,7 +46,7 @@ impl Scanner for WhatsAppProtectedScanner {
         for (rel, display, explain) in WHATSAPP_PATHS {
             let path = home.join(rel);
             if !path.exists() { continue; }
-            match measure_size(&path) {
+            match ctx.measured_size(&path) {
                 Ok(size) => {
                     items.push(ScanItem::new(
                         path.to_string_lossy().into_owned(),

@@ -2,26 +2,42 @@
 // webview frontend and the OS-privileged Rust core. Every command here
 // returns a serialized model — the frontend never sees a raw path or
 // file handle.
+//
+// Phase 2 upgrades:
+//  - `scan` now takes a `ScanRequest { mode, root? }` and emits per-scanner
+//    progress via the Tauri event `mc:scan-progress`.
+//  - A new `cancel_scan` command flips an AtomicBool the ScanContext reads.
+//  - `cleanup` now requires the frontend to echo back the `session_id` of
+//    the scan it was viewing — stale selections from a previous scan are
+//    rejected before any filesystem work happens.
 
 use crate::models::*;
 use crate::platform;
 use crate::safety::deletion::{DeletionEngine, Options as DeleteOptions};
-use crate::scanners::{all_scanners, ScanOutcome};
+use crate::scanners::{scanners_for_mode, ScanContext, ScanOutcome};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::Emitter;
 
 /// Global session state — the last scan report, so cleanup requests can
 /// resolve item IDs back to the full ScanItem without the frontend
 /// having to send the whole path payload back.
 ///
 /// Guarded by a Mutex, held for the duration of scan / cleanup operations.
+/// Also holds the current scan's cancel token so `cancel_scan` can flip it.
 pub struct SessionState {
     pub last_report: Mutex<Option<ScanReport>>,
+    pub current_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Default for SessionState {
     fn default() -> Self {
-        Self { last_report: Mutex::new(None) }
+        Self {
+            last_report: Mutex::new(None),
+            current_cancel: Mutex::new(None),
+        }
     }
 }
 
@@ -31,33 +47,105 @@ pub async fn volume_stats() -> VolumeStats {
 }
 
 #[tauri::command]
-pub async fn scan(state: tauri::State<'_, SessionState>) -> Result<ScanReport, String> {
+pub async fn scan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SessionState>,
+    req: Option<ScanRequest>,
+) -> Result<ScanReport, String> {
+    let req = req.unwrap_or_default();
     let started = chrono::Utc::now();
-    let scanners = all_scanners();
+    let session_id = uuid::Uuid::new_v4().to_string();
 
-    // Run scanners on a blocking pool — each scanner is heavy I/O.
+    // Validate the custom-root requirement up front.
+    let custom_root: Option<PathBuf> = match (req.mode, req.root.as_deref()) {
+        (ScanMode::CustomFolder, None) | (ScanMode::ExternalDrive, None) => {
+            return Err(format!(
+                "{} requires a `root` path to scan.",
+                req.mode.label()
+            ));
+        }
+        (_, Some(p)) => Some(PathBuf::from(p)),
+        _ => None,
+    };
+
+    // Register a fresh cancel token for this scan.
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.current_cancel.lock() {
+        *guard = Some(cancel.clone());
+    }
+
+    // Progress channel — scanners push `ScanProgress` into `tx`, we forward
+    // every event to the frontend via Tauri's event bus.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ScanProgress>();
+    let app_for_events = app.clone();
+    let event_task = tokio::spawn(async move {
+        while let Some(progress) = rx.recv().await {
+            let _ = app_for_events.emit("mc:scan-progress", &progress);
+        }
+    });
+
+    let ctx = ScanContext::new(
+        session_id.clone(),
+        req.mode,
+        custom_root,
+        cancel.clone(),
+        Some(tx),
+    );
+    // Clones are cheap — ScanContext holds Arc/AtomicBool/Arc<Mutex>, all shared.
+    // One clone for the blocking worker, one kept here to read the final snapshot.
+    let ctx_for_work = ctx.clone();
+    let ctx_for_snapshot = ctx.clone();
+    let mode = req.mode;
+
+    // Run selected scanners in parallel on the blocking pool using rayon.
+    // Each scanner is independent; results merge at the end.
     let outcomes: Vec<(String, ScanOutcome)> = tokio::task::spawn_blocking(move || {
+        use rayon::prelude::*;
+        let scanners = scanners_for_mode(mode);
         scanners
-            .into_iter()
-            .map(|s| (s.name().to_string(), s.scan()))
+            .into_par_iter()
+            .map(|s| {
+                let name = s.name().to_string();
+                ctx_for_work.emit_progress(&name, 0, false);
+                if ctx_for_work.is_cancelled() {
+                    return (name, ScanOutcome { items: vec![], errors: vec![] });
+                }
+                let out = s.scan(&ctx_for_work);
+                ctx_for_work.emit_progress(&name, out.items.len(), true);
+                (name, out)
+            })
             .collect()
     })
     .await
     .map_err(|e| format!("scan task failed: {}", e))?;
 
+    let cancelled = cancel.load(Ordering::Relaxed);
     let mut items = Vec::new();
     let mut errors = Vec::new();
-    for (_, out) in outcomes {
+    let mut scanners_run = Vec::new();
+    for (name, out) in outcomes {
+        scanners_run.push(name);
         items.extend(out.items);
         errors.extend(out.errors);
     }
 
     let vol = platform::home_volume_stats();
+    let coverage = ctx_for_snapshot.coverage_snapshot(scanners_run, cancelled);
+
+    // Drop every ScanContext handle to close the last tx sender, then wait
+    // for the event forwarder to drain and exit cleanly.
+    drop(ctx);
+    drop(ctx_for_snapshot);
+    let _ = event_task.await;
+
     let report = ScanReport {
+        session_id: session_id.clone(),
+        mode: req.mode,
         started_at: started,
         finished_at: chrono::Utc::now(),
         items,
         errors,
+        coverage,
         volume_total: vol.total,
         volume_free: vol.free,
         volume_used: vol.used,
@@ -67,7 +155,22 @@ pub async fn scan(state: tauri::State<'_, SessionState>) -> Result<ScanReport, S
     if let Ok(mut guard) = state.last_report.lock() {
         *guard = Some(report.clone());
     }
+    // Clear the cancel token now that the scan is done.
+    if let Ok(mut guard) = state.current_cancel.lock() {
+        *guard = None;
+    }
     Ok(report)
+}
+
+#[tauri::command]
+pub async fn cancel_scan(state: tauri::State<'_, SessionState>) -> Result<bool, String> {
+    if let Ok(guard) = state.current_cancel.lock() {
+        if let Some(c) = guard.as_ref() {
+            c.store(true, Ordering::Relaxed);
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[tauri::command]
@@ -80,12 +183,34 @@ pub async fn cleanup(
     state: tauri::State<'_, SessionState>,
     req: CleanupRequest,
 ) -> Result<CleanupSummary, String> {
-    // Resolve item IDs back to the full ScanItems from the cached report.
+    // 1. Resolve item IDs back to the full ScanItems from the cached report.
+    //    Require the frontend to echo the session_id of the scan it was
+    //    viewing — if the user re-scanned between selecting and clicking
+    //    "Clean up", we refuse to act on the stale selection.
     let items: Vec<ScanItem> = {
-        let guard = state.last_report.lock().map_err(|_| "state lock poisoned".to_string())?;
-        let report = guard.as_ref().ok_or("No scan has been performed yet.".to_string())?;
+        let guard = state
+            .last_report
+            .lock()
+            .map_err(|_| "state lock poisoned".to_string())?;
+        let report = guard
+            .as_ref()
+            .ok_or("No scan has been performed yet.".to_string())?;
+
+        if report.session_id != req.session_id {
+            return Err(
+                "Scan session mismatch — the list you selected from has been replaced. \
+                 Please re-run the scan and select again."
+                    .into(),
+            );
+        }
+
         let wanted: std::collections::HashSet<&String> = req.item_ids.iter().collect();
-        report.items.iter().filter(|i| wanted.contains(&i.id)).cloned().collect()
+        report
+            .items
+            .iter()
+            .filter(|i| wanted.contains(&i.id))
+            .cloned()
+            .collect()
     };
     if items.is_empty() {
         return Err("No matching items to clean.".into());
@@ -127,11 +252,15 @@ fn open_trash_platform() -> std::io::Result<()> {
 }
 #[cfg(target_os = "windows")]
 fn open_trash_platform() -> std::io::Result<()> {
-    std::process::Command::new("explorer").arg("shell:RecycleBinFolder").spawn()?;
+    std::process::Command::new("explorer")
+        .arg("shell:RecycleBinFolder")
+        .spawn()?;
     Ok(())
 }
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn open_trash_platform() -> std::io::Result<()> { Ok(()) }
+fn open_trash_platform() -> std::io::Result<()> {
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn app_meta() -> HashMap<String, String> {
@@ -140,6 +269,9 @@ pub async fn app_meta() -> HashMap<String, String> {
     m.insert("arch".into(), std::env::consts::ARCH.into());
     m.insert("home".into(), platform::home().to_string_lossy().into_owned());
     m.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    m.insert("scanner_count".into(), all_scanners().len().to_string());
+    m.insert(
+        "scanner_count".into(),
+        crate::scanners::all_scanners().len().to_string(),
+    );
     m
 }

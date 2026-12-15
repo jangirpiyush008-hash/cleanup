@@ -1,6 +1,5 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 use std::path::PathBuf;
 
 /// Homebrew inspector. Reports the *size* of Homebrew's data directories
@@ -16,12 +15,12 @@ impl Scanner for HomebrewScanner {
     fn name(&self) -> &'static str { "Homebrew" }
 
     #[cfg(not(target_os = "macos"))]
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         ScanOutcome { items: vec![], errors: vec![] }
     }
 
     #[cfg(target_os = "macos")]
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let mut items = Vec::new();
         let mut errors = Vec::new();
 
@@ -42,7 +41,7 @@ impl Scanner for HomebrewScanner {
         let user_cache = crate::platform::home()
             .join("Library").join("Caches").join("Homebrew");
         if user_cache.exists() {
-            match measure_size(&user_cache) {
+            match ctx.measured_size(&user_cache) {
                 Ok(size) if size >= 200 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         user_cache.to_string_lossy().into_owned(),
@@ -71,7 +70,7 @@ impl Scanner for HomebrewScanner {
         for sub in ["Cellar", "Caskroom", "var"] {
             let path = prefix.join(sub);
             if !path.exists() { continue; }
-            match measure_size(&path) {
+            match ctx.measured_size(&path) {
                 Ok(size) if size >= 500 * 1024 * 1024 => {
                     let (label, explanation) = match sub {
                         "Cellar"   => ("Homebrew Cellar", "Installed Homebrew packages. Manage via `brew uninstall` / `brew cleanup`."),

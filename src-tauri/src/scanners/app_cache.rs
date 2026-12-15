@@ -1,7 +1,6 @@
 use crate::models::{Category, RiskLevel, ScanError, ScanItem};
 use crate::platform;
-use crate::safety::deletion::measure_size;
-use crate::scanners::{ScanOutcome, Scanner};
+use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 
 /// Non-browser application caches under ~/Library/Caches (macOS) or
 /// AppData\Local (Windows). Each app's cache is its own ScanItem so the
@@ -12,7 +11,7 @@ pub struct AppCacheScanner;
 impl Scanner for AppCacheScanner {
     fn name(&self) -> &'static str { "Application caches" }
 
-    fn scan(&self) -> ScanOutcome {
+    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
         let home = platform::home();
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -63,7 +62,7 @@ impl Scanner for AppCacheScanner {
             let Ok(md) = entry.metadata() else { continue };
             if !md.is_dir() { continue; }
 
-            match measure_size(&path) {
+            match ctx.measured_size(&path) {
                 Ok(size) if size >= 50 * 1024 * 1024 => {
                     items.push(ScanItem::new(
                         path.to_string_lossy().into_owned(),

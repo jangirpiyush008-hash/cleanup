@@ -17,6 +17,9 @@ const invoke = invokeSafe;
 const state = {
   phase: 'onboarding',   // onboarding | idle | scanning | results | review | confirming | cleaning | done
   scanProgress: 'Preparing…',
+  scanMode: 'deep',      // 'quick' | 'deep' | 'full-system' | 'custom-folder' | 'external-drive'
+  scanRoot: null,        // required for custom-folder / external-drive
+  scanLive: null,        // { scanner, items_found_so_far, elapsed_ms, finished }
   report: null,
   selection: new Set(),  // explicit user-ticked ids ONLY
   plan: null,
@@ -25,6 +28,27 @@ const state = {
   meta: null,
   dryRun: false,
 };
+
+// Phase 2: live progress events from the Rust scan command.
+// The backend emits `mc:scan-progress` with { session_id, current_scanner,
+// items_found_so_far, elapsed_ms, finished }. We surface the latest one
+// in the scanning view so the UI doesn't look frozen for 30-60 s.
+function wireScanProgress() {
+  if (!window.__TAURI__ || !window.__TAURI__.event || typeof window.__TAURI__.event.listen !== 'function') {
+    return; // no Tauri yet — gracefully skip
+  }
+  window.__TAURI__.event.listen('mc:scan-progress', (ev) => {
+    const p = ev.payload || {};
+    state.scanLive = p;
+    if (state.phase === 'scanning') {
+      state.scanProgress = p.finished
+        ? `Finished ${p.current_scanner} — ${p.items_found_so_far} finding${p.items_found_so_far === 1 ? '' : 's'}`
+        : `Scanning ${p.current_scanner}…`;
+      render();
+    }
+  }).catch(() => { /* listener failures are non-fatal */ });
+}
+wireScanProgress();
 const KEY_ONBOARDED = 'mc.onboarding.seen';
 const KEY_THEME     = 'mc.theme';
 const KEY_SFX       = 'mc.sfx';
@@ -999,11 +1023,16 @@ async function onAction(action) {
       SFX.powerUp();
       state.phase = 'scanning';
       state.scanProgress = 'Preparing…';
+      state.scanMode = state.scanMode || 'deep';
       render();
       SFX.scanning();
       startAmbientReading();  // continuous disk-reading soundscape until phase changes
       try {
-        const report = await invoke('scan');
+        // Phase 2: mode-aware scan. `req` is the single arg name declared
+        // in the Rust `scan(..., req: Option<ScanRequest>)` command.
+        const report = await invoke('scan', {
+          req: { mode: state.scanMode, root: state.scanRoot || null },
+        });
         state.report = report;
         state.selection = new Set();  // start empty — user ticks what they want
         state.volume = { total: report.volume_total, free: report.volume_free, used: report.volume_used };
@@ -1016,6 +1045,13 @@ async function onAction(action) {
         alert('Scan failed: ' + e);
         state.phase = 'idle';
       }
+      return render();
+
+    case 'cancel-scan':
+      // Flip the backend cancel token. The in-flight scan returns whatever
+      // it has so far; the phase transitions to 'results' normally.
+      try { await invoke('cancel_scan'); } catch { /* best-effort */ }
+      state.scanProgress = 'Cancelling…';
       return render();
 
     case 'back-home':
@@ -1090,7 +1126,10 @@ async function onAction(action) {
       startAmbientReading();
       try {
         const summary = await invoke('cleanup', {
-          req: { item_ids: state.plan.items.map(i => i.id) },
+          req: {
+            session_id: state.report?.session_id || '',
+            item_ids: state.plan.items.map(i => i.id),
+          },
         });
         state.cleanupSummary = summary;
         state.volume = {
