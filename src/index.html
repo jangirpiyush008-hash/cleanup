@@ -1,19 +1,20 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta http-equiv="X-UA-Compatible" content="ie=edge" />
+    <meta name="color-scheme" content="dark light" />
     <title>Mac Cleaner</title>
-    <!-- Phase 2: removed Google Fonts CDN links. The app promises "fully
-         local, no network calls" — fetching fonts from fonts.googleapis.com
-         on every launch violated that. We now rely on the system font stack
-         defined in styles.css. A richer typography system lands with the
-         Phase 11 UI redesign (locally-bundled WOFF2 files). -->
-    <link rel="stylesheet" href="./styles.css" />
+    <!-- Everything is bundled: fonts (Geist, OFL), icons, three.js and the
+         MacBot model load from this app's own files. No network requests. -->
+    <link rel="preload" href="./brand/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./brand/tokens.css" />
+    <link rel="stylesheet" href="./brand/components.css" />
+    <link rel="stylesheet" href="./app.css" />
   </head>
-  <body>
-    <main id="app"></main>
+  <body class="mc-base">
+    <div id="app" class="app"></div>
+    <noscript>Mac Cleaner needs JavaScript enabled in its window.</noscript>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

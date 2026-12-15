@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- Renders brand/robot/macbot-poster.png (the no-WebGL fallback) via
+     design/robot/render_poster.cjs. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;background:transparent} #b{width:360px;height:440px}</style>
+<div id="b"></div>
+<script type="module">
+  import { MacBot } from '../../brand/robot/robot.js';
+  const b = await MacBot.mount(document.getElementById('b'), { state: 'idle', interactive: false });
+  setTimeout(() => { window.READY = b.mode; }, 400);
+</script>

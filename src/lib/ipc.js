@@ -1,0 +1,58 @@
+// The only bridge to the Rust core. Every call goes through Tauri IPC
+// (window.__TAURI__ — `withGlobalTauri: true`). No fetch(), no network.
+
+function tauri() {
+  const t = window.__TAURI__;
+  if (!t || !t.core || typeof t.core.invoke !== 'function') {
+    throw new Error('The Mac Cleaner core is not reachable. Quit and reopen the app.');
+  }
+  return t;
+}
+
+export const hasTauri = () => !!(window.__TAURI__ && window.__TAURI__.core);
+
+export function invoke(cmd, args) {
+  try { return tauri().core.invoke(cmd, args); } catch (e) { return Promise.reject(e); }
+}
+
+export async function listen(event, fn) {
+  const t = window.__TAURI__;
+  if (!t?.event?.listen) return () => {};
+  try { return await t.event.listen(event, (ev) => fn(ev.payload || {})); } catch { return () => {}; }
+}
+
+/** Native folder picker (tauri-plugin-dialog). Resolves to a path or null. */
+export async function pickFolder(title = 'Choose a folder') {
+  const t = window.__TAURI__;
+  if (t?.dialog?.open) return t.dialog.open({ directory: true, multiple: false, title });
+  return invoke('plugin:dialog|open', { options: { directory: true, multiple: false, title } });
+}
+
+/** Show a file or folder in Finder / Explorer (tauri-plugin-opener). */
+export async function reveal(path) {
+  const t = window.__TAURI__;
+  if (t?.opener?.revealItemInDir) return t.opener.revealItemInDir(path);
+  return invoke('plugin:opener|reveal_item_in_dir', { paths: [path] });
+}
+
+export const api = {
+  meta: () => invoke('app_meta'),
+  volume: () => invoke('volume_stats'),
+  scan: (req) => invoke('scan', { req }),
+  cancelScan: () => invoke('cancel_scan'),
+  cleanup: (req) => invoke('cleanup', { req }),
+  preflight: (req) => invoke('cleanup_preflight', { req }),
+  openTrash: () => invoke('open_trash'),
+  isAppRunning: (name) => invoke('is_app_running', { name }),
+  permissions: () => invoke('permission_report'),
+  openPermission: (id) => invoke('permission_open_settings', { id }),
+  apps: () => invoke('app_inventory'),
+  whatsapp: () => invoke('whatsapp_report'),
+  messaging: () => invoke('messaging_report'),
+  browsers: () => invoke('browser_data_report'),
+  media: () => invoke('media_report'),
+  duplicates: (minSizeBytes) => invoke('duplicate_report', { minSizeBytes }),
+  nearDuplicates: (threshold) => invoke('near_duplicate_report', { threshold }),
+  storage: (root, maxDepth, topChildren) => invoke('storage_explorer', { root, maxDepth, topChildren }),
+  largeFilePresets: () => invoke('large_file_presets'),
+};

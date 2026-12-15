@@ -274,6 +274,37 @@ pub async fn cleanup(
     })
 }
 
+/// Phase 11: the real dry run. Resolves the selection exactly like
+/// `cleanup`, then runs only `DeletionEngine::preflight` — the same safety
+/// gate cleanup uses — on each item. Nothing is moved, renamed or written.
+#[tauri::command]
+pub async fn cleanup_preflight(
+    state: tauri::State<'_, SessionState>,
+    req: CleanupRequest,
+) -> Result<Vec<PreflightVerdict>, String> {
+    let items: Vec<ScanItem> = {
+        let guard = state
+            .last_report
+            .lock()
+            .map_err(|_| "state lock poisoned".to_string())?;
+        resolve_cleanup_items(guard.as_ref(), &req)?
+    };
+    tokio::task::spawn_blocking(move || preflight_all(items))
+        .await
+        .map_err(|e| format!("preflight task failed: {}", e))
+}
+
+pub fn preflight_all(items: Vec<ScanItem>) -> Vec<PreflightVerdict> {
+    let opts = DeleteOptions::default();
+    items
+        .into_iter()
+        .map(|item| match DeletionEngine::preflight(&item, &opts) {
+            Ok(_) => PreflightVerdict { item, would_move: true, reason: None },
+            Err(reason) => PreflightVerdict { item, would_move: false, reason: Some(reason) },
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn open_trash() -> Result<(), String> {
     open_trash_platform().map_err(|e| format!("{}", e))
@@ -585,5 +616,25 @@ mod tests {
         r.items[0].path = "/Users/me/Documents".into(); // id no longer names this path
         let err = resolve_cleanup_items(Some(&r), &req("S1", vec![id])).unwrap_err();
         assert!(err.contains("does not match its path"), "{}", err);
+    }
+
+    #[test]
+    fn preflight_reports_verdicts_and_never_touches_files() {
+        let dir = std::env::temp_dir().join(format!("mc-preflight-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("cache.bin");
+        std::fs::write(&f, b"regenerable").unwrap();
+        let path = f.to_string_lossy().into_owned();
+        let mut ok = ScanItem::new(path.clone(), 11, "cache", Category::Temp, RiskLevel::SafeToClean, "", "", None);
+        ok.fingerprint = crate::safety::fingerprint::capture(&f);
+        let prot = ScanItem::new(path.clone(), 11, "same file, protected", Category::Other, RiskLevel::Protected, "", "", None);
+        let unfp = ScanItem::new(path.clone(), 11, "no fingerprint", Category::Temp, RiskLevel::SafeToClean, "", "", None);
+
+        let v = preflight_all(vec![ok, prot, unfp]);
+        assert!(v[0].would_move, "{:?}", v[0].reason);
+        assert!(!v[1].would_move && v[1].reason.as_deref().unwrap().contains("Protected"));
+        assert!(!v[2].would_move);
+        assert!(f.exists(), "a dry run must never move anything");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

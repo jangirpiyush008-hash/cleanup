@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Dev preview: every robot state side by side. Serve the repo root over
+     http (python3 -m http.server) and open /design/robot/preview.html -->
+<meta charset="utf-8">
+<title>MacBot states</title>
+<style>
+  body { margin: 0; background: #0B0B0F; color: #c9c9cf; font: 13px system-ui, sans-serif; }
+  .grid { display: grid; grid-template-columns: repeat(5, 220px); gap: 12px; padding: 16px; }
+  .cell { background: #141419; border-radius: 14px; overflow: hidden; }
+  .bot { width: 220px; height: 260px; }
+  .cell p { margin: 0; padding: 8px 12px; }
+</style>
+<div class="grid" id="g"></div>
+<script type="module">
+  import { MacBot, STATES } from '../../brand/robot/robot.js';
+  const names = new URLSearchParams(location.search).get('states')?.split(',') ||
+    ['idle', 'greeting', 'scanning', 'discovering', 'inspecting', 'thinking', 'protected', 'cleaning', 'celebrating', 'sleeping'];
+  const t = Number(new URLSearchParams(location.search).get('t') || 0.6);
+  const bots = [];
+  for (const n of names) {
+    const cell = document.createElement('div'); cell.className = 'cell';
+    cell.innerHTML = `<div class="bot"></div><p>${n} · ${STATES[n].clip} / ${STATES[n].face}</p>`;
+    document.getElementById('g').appendChild(cell);
+    const bot = await MacBot.mount(cell.querySelector('.bot'), { state: 'idle', interactive: false });
+    bots.push([bot, n]);
+  }
+  for (const [b, n] of bots) b.setState(n);
+  // Advance a fixed time so screenshots are deterministic.
+  setTimeout(() => { window.READY = bots.map(([b]) => b.mode); }, t * 1000);
+</script>

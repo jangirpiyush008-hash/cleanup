@@ -241,6 +241,15 @@ pub struct CleanupSummary {
     pub volume_used_after: u64,
 }
 
+/// Phase 11: result of a dry run — would this item pass every safety
+/// check cleanup applies? `reason` explains a refusal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreflightVerdict {
+    pub item: ScanItem,
+    pub would_move: bool,
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct VolumeStats {
     pub total: u64,

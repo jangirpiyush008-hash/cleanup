@@ -21,6 +21,7 @@ pub fn run() {
             commands::cancel_scan,
             commands::is_app_running,
             commands::cleanup,
+            commands::cleanup_preflight,
             commands::open_trash,
             commands::app_meta,
             commands::permission_report,

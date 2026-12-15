@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Dev preview: MacBot companion mode. Serve the repo root (python3 -m http.server 8765)
+     and open /design/robot/roam-preview.html. Buttons switch between busy (wanders) and idle (perches). -->
+<html data-theme="light"><head><meta charset="utf-8"><title>MacBot roam preview</title>
+<link rel="stylesheet" href="/brand/tokens.css"><link rel="stylesheet" href="/brand/components.css"><link rel="stylesheet" href="/src/app.css">
+<style>body{margin:0;height:100vh;background:var(--bg);font-family:var(--font-sans)} .bar{position:fixed;left:16px;top:56px;display:flex;gap:8px}</style></head>
+<body class="mc-base"><div class="bar"><button class="btn btn--primary" id="busy">Busy (scanning)</button><button class="btn btn--secondary" id="idle">Idle</button></div>
+<div id="robot-park" hidden></div><div id="view"></div>
+<script type="module">
+import { createRobotHost } from '/src/lib/robot-host.js';
+const host = createRobotHost({ reducedMotion: () => false });
+window.host = host;
+host.attach(document.getElementById('view'));
+host.setState(new URLSearchParams(location.search).get('state') || 'scanning');
+busy.onclick = () => host.setState('scanning');
+idle.onclick = () => host.setState('idle');
+</script></body></html>

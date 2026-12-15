@@ -1,0 +1,195 @@
+// Permissions, scan coverage, activity, settings and the MacBot profile.
+import { html, raw } from '../lib/html.js';
+import { icon } from '../brand/icons.js';
+import * as fmt from '../lib/fmt.js';
+import * as activity from '../lib/activity.js';
+import { EXPRESSIONS } from '../brand/robot/robot.js';
+import { pageHead, loadState } from './shell.js';
+import { permBadge, activityList, modeLabel, categoryBars } from './home.js';
+
+// ─── Permissions ──────────────────────────────────────────────────
+export function permissions(S) {
+  const slot = S.data.permissions;
+  const head = pageHead({ eyebrow: 'Safety', title: 'Permissions', sub: 'What Mac Cleaner can read, why, and how to change it. MacBot never changes permissions for you.',
+    actions: html`<button class="btn btn--secondary" data-action="refresh-permissions">${raw(icon('refresh', 'icon icon--sm'))} Check again</button>` });
+  const st = loadState(slot, { what: 'permissions', onRetry: 'refresh-permissions' });
+  if (st) return html`${head}${st}`;
+  const r = slot.data;
+  return html`
+    ${head}
+    <div class="note">${raw(icon('info', 'icon icon--sm'))}<div>${r.overall_summary}</div></div>
+    ${r.permissions.length ? r.permissions.map((p) => html`
+      <section class="card card--pad perm">
+        <div class="perm__head">
+          <span class="perm__icon">${raw(icon(p.status === 'granted' ? 'shieldCheck' : 'key'))}</span>
+          <div class="perm__title"><h3>${p.name}</h3><div class="subtle">${p.why}</div></div>
+          ${permBadge(p.status)}
+        </div>
+        ${p.unlocks.length ? html`<div class="perm__unlocks"><div class="eyebrow">With this, MacBot can read</div><ul>${p.unlocks.map((u) => html`<li>${u}</li>`)}</ul></div>` : ''}
+        <div class="perm__how">
+          <div><div class="eyebrow">To allow</div><p>${p.how_to_enable}</p></div>
+          <div><div class="eyebrow">To revoke</div><p>${p.how_to_revoke}</p></div>
+        </div>
+        <div class="perm__actions">
+          ${p.deep_link ? html`<button class="btn btn--secondary btn--sm" data-action="open-permission" data-id="${p.id}">${raw(icon('external', 'icon icon--sm'))} Open System Settings</button>` : ''}
+          ${p.requires_relaunch ? html`<span class="subtle">Takes effect after you reopen Mac Cleaner.</span>` : ''}
+        </div>
+      </section>`) : html`<div class="card empty"><div class="empty__title">Nothing to grant</div><div>This system doesn’t need extra permissions.</div></div>`}`;
+}
+
+// ─── Coverage ─────────────────────────────────────────────────────
+export function coverage(S) {
+  const r = S.report;
+  const head = pageHead({ eyebrow: 'Safety', title: 'Scan coverage', sub: 'An honest account of what the last scan read, what it skipped, and why. Unread places are never treated as empty.' });
+  if (!r) {
+    const last = S.lastScan;
+    return html`${head}
+      ${last ? html`<div class="note">${raw(icon('info', 'icon icon--sm'))}<div>Detailed coverage is kept only for the scan in memory. Last scan (${fmt.ago(last.at)}): ${last.coverage.inspected.toLocaleString()} paths read, ${last.coverage.skippedPermission.toLocaleString()} blocked by permissions.</div></div>` : ''}
+      <div class="card empty"><div class="empty__title">No scan in memory</div><button class="btn btn--primary" data-action="go" data-route="scan">Run a scan</button></div>`;
+  }
+  const c = r.coverage;
+  const total = c.paths_inspected + c.paths_skipped_permission + c.paths_skipped_other;
+  const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" style="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${v.toLocaleString()}"></span>` : '');
+  const byScanner = {};
+  for (const e of r.errors) (byScanner[e.scanner] ||= []).push(e);
+  return html`
+    ${head}
+    <div class="storage-stats">
+      <div class="card card--pad mini-stat"><span class="subtle">Paths read</span><b class="num">${c.paths_inspected.toLocaleString()}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">No permission</span><b class="num">${c.paths_skipped_permission.toLocaleString()}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">Skipped, other</span><b class="num">${c.paths_skipped_other.toLocaleString()}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">Time</span><b class="num">${fmt.duration(c.elapsed_ms)}</b></div>
+    </div>
+    <section class="card card--pad">
+      <div class="card-head"><h3>What was read</h3><span class="subtle">${modeLabel(r.mode)}${c.scanners_cancelled ? ' · stopped early' : ''}</span></div>
+      <div class="stack stack--lg" role="img" aria-label="${c.paths_inspected} read, ${c.paths_skipped_permission} no permission, ${c.paths_skipped_other} skipped">
+        ${seg(c.paths_inspected, 'safe', 'Read')}${seg(c.paths_skipped_permission, 'review', 'No permission')}${seg(c.paths_skipped_other, 'protected', 'Skipped')}
+      </div>
+      <div class="legend-row">
+        <span><i class="key key--safe"></i>Read</span><span><i class="key key--review"></i>No permission</span><span><i class="key key--protected"></i>Skipped (other)</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head card-head--pad"><h3>Scanners</h3><span class="subtle">${c.scanners_run.length} ran</span></div>
+      <div class="list">${c.scanners_run.map((name) => {
+        const errs = byScanner[name] || [];
+        return html`<div class="row cov-row">${raw(icon(errs.length ? 'info' : 'check', `icon icon--sm ${errs.length ? 'cov-row--warn' : 'scan-log__ok'}`))}<span>${name}</span><span class="subtle">${errs.length ? `${errs.length} location${errs.length === 1 ? '' : 's'} not read` : 'complete'}</span></div>`;
+      })}</div>
+    </section>
+    ${r.errors.length ? html`
+      <section class="card">
+        <div class="card-head card-head--pad"><h3>Locations not read</h3><span class="subtle">${r.errors.length}</span></div>
+        <div class="list">${r.errors.slice(0, 300).map((e) => html`<div class="row skipped__row"><span class="mono">${fmt.shortPath(e.path, S.meta?.home, 70)}</span><span class="subtle">${e.scanner} — ${e.reason}</span></div>`)}</div>
+      </section>` : ''}`;
+}
+
+// ─── History ──────────────────────────────────────────────────────
+export function history(S) {
+  const s = activity.stats(S.activity);
+  return html`
+    ${pageHead({ eyebrow: 'Activity', title: 'History', sub: 'Every scan, dry run and cleanup on this Mac. Stored locally; never sent anywhere.',
+      actions: S.activity.length ? html`<button class="btn btn--ghost" data-action="clear-history">Clear log</button>` : '' })}
+    <div class="storage-stats">
+      <div class="card card--pad mini-stat"><span class="subtle">Scans</span><b class="num">${s.scans}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">Cleanups</span><b class="num">${s.cleanups}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">Items moved to Trash</span><b class="num">${s.itemsMoved.toLocaleString()}</b></div>
+      <div class="card card--pad mini-stat"><span class="subtle">Space reclaimed</span><b class="num">${fmt.bytes(s.reclaimed)}</b></div>
+    </div>
+    <section class="card card--pad">${activityList(S.activity)}</section>
+    ${S.lastScan?.byCategory && Object.keys(S.lastScan.byCategory).length ? html`
+      <section class="card card--pad"><div class="card-head"><h3>Last scan by category</h3><span class="subtle">${fmt.dateTime(S.lastScan.at)}</span></div>${categoryBars(S.lastScan.byCategory, 10)}</section>` : ''}`;
+}
+
+// ─── Settings ─────────────────────────────────────────────────────
+export function settings(S) {
+  const m = S.meta || {};
+  return html`
+    ${pageHead({ eyebrow: 'Settings', title: 'Settings' })}
+    <section class="card settings">
+      <div class="setting">
+        <div><div class="setting__title">Appearance</div><div class="subtle">Follow the system, or pick one.</div></div>
+        <div class="seg" role="group" aria-label="Appearance">
+          ${[['system', 'System', 'monitor'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']].map(([v, l, ic]) => html`
+            <button class="seg__btn" aria-pressed="${S.ui.theme === v}" data-action="set-theme" data-theme="${v}">${raw(icon(ic, 'icon icon--sm'))} ${l}</button>`)}
+        </div>
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">MacBot animation</div><div class="subtle">Off keeps MacBot still (faces still change). Your system’s Reduce Motion setting is always respected.</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-motion" aria-label="MacBot animation" ${S.ui.motion !== 'reduced' ? raw('checked') : ''}>
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">MacBot roams while it works</div><div class="subtle">During scans, cleanups and loading, MacBot flies around the window; when nothing is happening it rests in the corner. It never blocks clicks.</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-roam" aria-label="MacBot roams while it works" ${S.ui.roam ? raw('checked') : ''} ${S.ui.motion === 'reduced' ? raw('disabled') : ''}>
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">Sounds</div><div class="subtle">Soft chimes when a scan or cleanup finishes.</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-sound" aria-label="Sounds" ${S.ui.sound ? raw('checked') : ''}>
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">Default large-file size</div><div class="subtle">Used by Smart Scan and Large files.</div></div>
+        <div class="seg" role="group" aria-label="Default large-file size">
+          ${(S.presets || []).map((p) => html`<button class="seg__btn" aria-pressed="${(S.scanOpts.threshold || 500 * 1024 ** 2) === p.bytes}" data-action="set-threshold" data-bytes="${p.bytes}">${p.label}</button>`)}
+        </div>
+      </div>
+    </section>
+    <section class="card settings">
+      <div class="setting">
+        <div><div class="setting__title">Activity log</div><div class="subtle">${S.activity.length} entries kept on this Mac.</div></div>
+        <button class="btn btn--secondary btn--sm" data-action="clear-history" ${S.activity.length ? '' : raw('disabled')}>Clear</button>
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">Welcome screens</div><div class="subtle">Show the introduction again.</div></div>
+        <button class="btn btn--secondary btn--sm" data-action="reset-onboarding">Show</button>
+      </div>
+    </section>
+    <section class="card card--pad about">
+      <div class="eyebrow">About</div>
+      <p><b>Mac Cleaner</b> ${m.version ? `v${m.version}` : ''} · ${m.platform || ''} ${m.arch || ''} · ${m.scanner_count || '—'} scanners</p>
+      <ul class="about__promises">
+        <li>${raw(icon('wifiOff', 'icon icon--sm'))} No network access. No account, no telemetry.</li>
+        <li>${raw(icon('eye', 'icon icon--sm'))} Scans are read-only.</li>
+        <li>${raw(icon('trash', 'icon icon--sm'))} Cleanup only moves to the Trash, after you confirm.</li>
+        <li>${raw(icon('lock', 'icon icon--sm'))} No administrator password, ever.</li>
+      </ul>
+    </section>`;
+}
+
+// ─── MacBot profile ───────────────────────────────────────────────
+const FACE_STATE = { happy: 'happy', excited: 'discovering', focused: 'inspecting', scanning: 'scanning', thinking: 'thinking', surprised: 'duplicates', success: 'celebrating', warning: 'protected', error: 'error', sleeping: 'sleeping' };
+
+export function robotProfile(S) {
+  const s = activity.stats(S.activity);
+  const lv = activity.level(s);
+  return html`
+    ${pageHead({ eyebrow: 'MacBot', title: 'Your cleanup companion', sub: 'Levels and achievements come from what you’ve actually done in Mac Cleaner on this Mac.' })}
+    <section class="card profile-hero">
+      <div class="profile-hero__robot" data-robot-slot data-robot-state="greeting"></div>
+      <div class="profile-hero__body">
+        <div class="eyebrow">Level</div>
+        <div class="level"><span class="level__n num">${lv.level}</span>
+          <div class="level__bar"><div class="meter"><span class="meter__fill" style="width:${fmt.pct(lv.into, lv.need).toFixed(1)}%"></span></div>
+          <div class="subtle num">${lv.into} / ${lv.need} points to level ${lv.level + 1}</div></div></div>
+        <div class="profile-stats">
+          <div><b class="num">${s.scans}</b><span class="subtle">scans</span></div>
+          <div><b class="num">${s.itemsMoved}</b><span class="subtle">items cleaned</span></div>
+          <div><b class="num">${fmt.bytes(s.reclaimed)}</b><span class="subtle">reclaimed</span></div>
+        </div>
+        <p class="subtle">Points: 10 per scan, 15 per cleanup, 5 per dry run, and 5 for every 256 MB moved to the Trash.</p>
+      </div>
+    </section>
+    <section class="card card--pad">
+      <div class="card-head"><h3>${raw(icon('trophy'))} Achievements</h3><span class="subtle">${activity.ACHIEVEMENTS.filter((a) => a.test(s)).length} of ${activity.ACHIEVEMENTS.length}</span></div>
+      <div class="achievements">
+        ${activity.ACHIEVEMENTS.map((a) => {
+          const got = a.test(s);
+          return html`<div class="ach ${got ? 'ach--got' : ''}"><span class="ach__icon">${raw(icon(got ? 'trophy' : 'lock', 'icon icon--sm'))}</span><div><b>${a.title}</b><div class="subtle">${a.detail}</div></div></div>`;
+        })}
+      </div>
+    </section>
+    <section class="card card--pad">
+      <div class="card-head"><h3>${raw(icon('robot'))} Expressions</h3><span class="subtle">Tap to preview</span></div>
+      <div class="faces">
+        ${EXPRESSIONS.map((e) => html`<button class="face-chip" data-action="robot-preview" data-state="${FACE_STATE[e]}"><img src="./brand/robot/faces/face-${e}.png" alt="" width="72" height="48" loading="lazy"><span>${e[0].toUpperCase() + e.slice(1)}</span></button>`)}
+      </div>
+    </section>`;
+}
