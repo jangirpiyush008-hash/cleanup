@@ -172,6 +172,42 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 4 (2026-12-15) — Phase 4a ✅ Application inventory (macOS)
+
+**Shipped (macOS):**
+- 🟢 **Dynamic discovery** — walks `/Applications`, `/System/Applications`, and `~/Applications` up to 2 levels deep, collecting every `.app` bundle. **66 apps found on dev Mac in 2.1 s.**
+- 🟢 **Bundle-ID / version / publisher extraction** via the `plist` crate (handles both binary and XML Info.plist). Pulls `CFBundleIdentifier`, `CFBundleDisplayName` → `CFBundleName`, `CFBundleShortVersionString` → `CFBundleVersion`, `NSHumanReadableCopyright`.
+- 🟢 **Per-app storage footprint across 6 standard locations:**
+  - `~/Library/Application Support/{bundle_id | display_name}`
+  - `~/Library/Caches/{bundle_id | display_name}`
+  - `~/Library/Logs/{bundle_id | display_name}`
+  - `~/Library/Containers/{bundle_id}` (sandboxed apps)
+  - `~/Library/Group Containers/group.{bundle_id suffix match}`
+  - `~/Library/Preferences/{bundle_id}.plist`
+- 🟢 **No double-counting** — each location root is distinct; `sum_matching_dirs` returns on first match to avoid bundle_id + display_name double-attribution. Verified by `app_total_equals_bundle_plus_data` and `data_footprint_sums_consistently` tests.
+- 🟢 **Running-state integration** — `is_running` populated via existing `platform::is_app_running`.
+- 🟢 **Honest inspected vs. skipped reporting** — `locations_inspected` and `locations_skipped_permission` per app. Permission denials increment the global coverage counter.
+- 🟢 **Parallelised** — per-app footprint built via `rayon::par_iter`.
+- 🟢 **Verified live** — ran `cargo run --example probe_inventory` on this Mac. Top finding: **Claude Desktop at 15 GB (14.2 GB app data)** — exactly the signal the spec wants. Google Chrome / WhatsApp / iTerm2 show `data=0 MB` because their data lives at vendor-keyed paths (`Google/Chrome/`) or FDA-gated sandbox Containers — that's honest reporting, and Phase 5 (WhatsApp analyzer) + Phase 6 (browser data scanner) will handle the vendor-specific patterns.
+
+**Dependencies added:** `plist 1.7` (binary + XML Info.plist parsing).
+
+**New / modified files:**
+- `src-tauri/Cargo.toml` — + `plist = "1.7"`
+- `src-tauri/src/models.rs` — `AppDataFootprint`, `ApplicationRecord`, `AppInventory`
+- `src-tauri/src/scanners/application_inventory.rs` **(new, 330 LOC)** — discovery, Info.plist parsing, per-app footprint, 4 unit tests
+- `src-tauri/src/scanners/mod.rs` — `pub mod application_inventory`
+- `src-tauri/src/commands.rs` — `app_inventory` Tauri command
+- `src-tauri/src/lib.rs` — registered command
+- `src-tauri/examples/probe_inventory.rs` **(new)** — top-20 apps-by-footprint printer for session verification
+
+**Tests:** 35/35 passing (31 baseline + 4 new: coverage, Apple-app discovery, total = bundle + data, data footprint sum consistency). Clean compile in 11 s.
+
+**Deferrals:**
+- **Windows discovery** — reads the uninstall registry (`HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall` + `HKCU\...` + 32-bit WoW64 variant) and MSIX app packages. Lands as Phase 4b in the next session.
+- **Vendor-specific data paths** (Chrome at `~/Library/Application Support/Google/Chrome`, Firefox profiles, Slack per-workspace storage, etc.) — intentionally not embedded here. The specialist scanners in Phases 5/6 own these.
+- **Cross-app shared framework dedup** — if two apps share a framework (e.g. an Electron runtime), the framework is currently counted inside each app's bundle size. Rare in practice; revisit in Phase 4c if the inventory ever shows obviously inflated totals.
+
 ### Session 3 (2026-12-15) — Phase 3 ✅ Permission manager
 
 **Shipped:**

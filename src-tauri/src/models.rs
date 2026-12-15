@@ -236,6 +236,53 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 4: Application inventory ───────────────────────────────
+
+/// Per-app storage breakdown. Each field is bytes under a single, known
+/// location root; totals sum them without double counting (each location
+/// is distinct).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AppDataFootprint {
+    pub app_support_bytes: u64,
+    pub caches_bytes: u64,
+    pub logs_bytes: u64,
+    pub containers_bytes: u64,
+    pub group_containers_bytes: u64,
+    pub preferences_bytes: u64,
+    /// Sum of the above.
+    pub total_data_bytes: u64,
+}
+
+/// One installed application plus its full storage footprint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationRecord {
+    pub bundle_id: Option<String>,
+    pub display_name: String,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+    pub install_path: String,
+    /// Size of the .app bundle itself (or the Windows install dir).
+    pub bundle_bytes: u64,
+    pub data: AppDataFootprint,
+    /// bundle_bytes + data.total_data_bytes.
+    pub total_bytes: u64,
+    pub is_running: bool,
+    /// Which sub-locations were successfully measured. Lets the UI prove
+    /// to the user we actually looked.
+    pub locations_inspected: Vec<String>,
+    /// Sub-locations we skipped because the OS refused. Reported, never
+    /// hidden — honours the "do not interpret errors as empty" rule.
+    pub locations_skipped_permission: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppInventory {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub applications: Vec<ApplicationRecord>,
+    pub coverage: CoverageReport,
+}
+
 /// Progress event emitted while scanning.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanProgress {

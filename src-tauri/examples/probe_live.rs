@@ -9,3 +9,4 @@ fn main() {
         if let Some(l) = &p.deep_link { println!("    deep link: {}", l); }
     }
 }
+// Added for Phase 4 to verify app inventory live.

@@ -2070,6 +2070,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "libc",
+ "plist",
  "rayon",
  "serde",
  "serde_json",

@@ -262,6 +262,27 @@ fn open_trash_platform() -> std::io::Result<()> {
     Ok(())
 }
 
+// ─── Phase 4: Application inventory ───────────────────────────────
+
+/// Returns the structured per-app storage inventory. Read-only — does not
+/// propose or perform any cleanup.
+#[tauri::command]
+pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::application_inventory::build(&ctx)
+    })
+    .await
+    .map_err(|e| format!("app_inventory task failed: {}", e))
+}
+
 // ─── Phase 3: Permission manager ──────────────────────────────────
 
 #[tauri::command]
