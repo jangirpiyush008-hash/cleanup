@@ -38,8 +38,10 @@ libc             = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows          = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_Security",                 # Phase 3 elevation probe (GetTokenInformation)
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",         # Phase 3 elevation probe (OpenProcessToken)
     "Win32_UI_Shell",
 ] }
 
