@@ -19,6 +19,13 @@ COPY landing ./landing
 # landed in landing/downloads/, so the corresponding button on the site
 # lights up automatically the moment the file is present.
 
+# Cache-bust key. Docker caches the `RUN curl ...` layer based on the
+# Dockerfile text + ARG defaults. The automated "redeploy" commit alone
+# cannot invalidate that layer (empty commits don't change Dockerfile
+# text), so a stale build can keep serving the fallback forever. Bumping
+# this value together with the release version guarantees a fresh curl.
+ARG RELEASE_TAG=v3.0.0-r2
+
 # Mac: the newest release first. Until that DMG is uploaded to its GitHub
 # release, the previous one is bundled instead so the site never loses its
 # download. The page reads the version from the file name and only drops
