@@ -459,3 +459,4 @@ body[data-route='onboarding'] .view { max-width: 980px; min-height: 100vh; align
   .main { scroll-behavior: auto; }
   .nav-item__live { animation: none; }
 }
+.grow { flex: 1; min-width: 0; }

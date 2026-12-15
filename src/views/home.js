@@ -98,7 +98,7 @@ export function dashboard(S) {
         <div class="card-head"><h3>${raw(icon('drive'))} Startup disk</h3><span class="subtle num">${fmt.bytes(v.total)}</span></div>
         <div class="stat-big"><span class="num">${usedN}</span><span class="stat-big__unit">${usedU} used</span></div>
         <div class="meter meter--lg" role="img" aria-label="${Math.round(usedPct)}% used" title="${fmt.bytes(v.used)} used of ${fmt.bytes(v.total)}">
-          <span class="meter__fill" style="width:${usedPct.toFixed(1)}%"></span>
+          <span class="meter__fill" data-css="width:${usedPct.toFixed(1)}%"></span>
         </div>
         <div class="legend-row">
           <span><i class="key key--used"></i>Used <b class="num">${Math.round(usedPct)}%</b></span>
@@ -179,7 +179,7 @@ export function categoryBars(byCategory, max = 6) {
         return html`
           <div class="bar" title="${label}: ${fmt.bytes(v)}">
             <span class="bar__label">${label}</span>
-            <span class="bar__track"><span class="bar__fill" style="width:${Math.max(1.5, (v / top) * 100).toFixed(1)}%"></span></span>
+            <span class="bar__track"><span class="bar__fill" data-css="width:${Math.max(1.5, (v / top) * 100).toFixed(1)}%"></span></span>
             <span class="bar__value num">${fmt.bytes(v)}</span>
           </div>`;
       })}
@@ -218,7 +218,7 @@ function coverageMini(S) {
   return html`
     <div class="stat-big stat-big--sm"><span class="num">${total ? Math.round(p) : 100}%</span><span class="stat-big__unit">of discovered paths read</span></div>
     <div class="meter" title="${c.inspected} read, ${c.skippedPermission} blocked by permissions, ${c.skippedOther} skipped">
-      <span class="meter__fill meter__fill--ok" style="width:${(total ? p : 100).toFixed(1)}%"></span>
+      <span class="meter__fill meter__fill--ok" data-css="width:${(total ? p : 100).toFixed(1)}%"></span>
     </div>
     <div class="cov-grid">
       <div><span class="subtle">Read</span><b class="num">${c.inspected.toLocaleString()}</b></div>

@@ -49,7 +49,7 @@ export function coverage(S) {
   }
   const c = r.coverage;
   const total = c.paths_inspected + c.paths_skipped_permission + c.paths_skipped_other;
-  const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" style="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${v.toLocaleString()}"></span>` : '');
+  const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" data-css="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${v.toLocaleString()}"></span>` : '');
   const byScanner = {};
   for (const e of r.errors) (byScanner[e.scanner] ||= []).push(e);
   return html`
@@ -183,7 +183,7 @@ export function robotProfile(S) {
         <div class="level"><span class="level__n num">${p.level}</span>
           <div class="level__bar">
             <div class="level__name">${p.level_name}</div>
-            <div class="meter" role="progressbar" aria-label="Progress to the next level" aria-valuemin="0" aria-valuemax="${p.xp_for_level || 1}" aria-valuenow="${top ? 1 : p.xp_into_level}"><span class="meter__fill" style="width:${top ? 100 : fmt.pct(p.xp_into_level, p.xp_for_level).toFixed(1)}%"></span></div>
+            <div class="meter" role="progressbar" aria-label="Progress to the next level" aria-valuemin="0" aria-valuemax="${p.xp_for_level || 1}" aria-valuenow="${top ? 1 : p.xp_into_level}"><span class="meter__fill" data-css="width:${top ? 100 : fmt.pct(p.xp_into_level, p.xp_for_level).toFixed(1)}%"></span></div>
             <div class="subtle num">${top ? `${p.xp_total} XP · top level` : `${p.xp_into_level} / ${p.xp_for_level} XP to level ${p.level + 1}`}</div>
           </div></div>
         <div class="profile-stats">

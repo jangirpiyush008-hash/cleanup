@@ -96,7 +96,7 @@ export function loadState(slot, { what, onRetry } = {}) {
     return html`
       <div class="card card--pad state-card" role="status">
         <div class="spinner"></div>
-        <div style="flex:1"><div class="state-card__title">Reading ${what}…</div>
+        <div class="grow"><div class="state-card__title">Reading ${what}…</div>
         <div class="subtle">Read-only. Nothing is changed while this runs.</div></div>
         ${slot?.task ? html`<button class="btn btn--ghost btn--sm" data-action="stop-task" data-key="${slot.key}">${raw(icon('x', 'icon icon--sm'))} Stop</button>` : ''}
       </div>`;
@@ -105,7 +105,7 @@ export function loadState(slot, { what, onRetry } = {}) {
     return html`
       <div class="card card--pad state-card" role="status">
         ${raw(icon('info', 'icon icon--lg'))}
-        <div style="flex:1"><div class="state-card__title">Stopped</div>
+        <div class="grow"><div class="state-card__title">Stopped</div>
         <div class="subtle">You stopped reading ${what}. Nothing was changed, and no partial results are shown.</div></div>
         ${retryBtn('Start again')}
       </div>`;
@@ -114,7 +114,7 @@ export function loadState(slot, { what, onRetry } = {}) {
     return html`
       <div class="card card--pad state-card state-card--error" role="alert">
         ${raw(icon('alert', 'icon icon--lg'))}
-        <div style="flex:1"><div class="state-card__title">Couldn’t read ${what}</div>
+        <div class="grow"><div class="state-card__title">Couldn’t read ${what}</div>
         <div class="subtle">${String(slot.error)}</div></div>
         ${retryBtn('Try again')}
       </div>`;

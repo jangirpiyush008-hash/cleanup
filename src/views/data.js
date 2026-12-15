@@ -15,7 +15,7 @@ const reloadBtn = (key, label = 'Refresh') => html`<button class="btn btn--secon
 
 function threeWay(t, hint) {
   const total = (t.protected_bytes || 0) + (t.review_bytes || 0) + (t.safe_bytes || 0);
-  const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" style="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${fmt.bytes(v)}"></span>` : '');
+  const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" data-css="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${fmt.bytes(v)}"></span>` : '');
   return html`
     <div class="card card--pad three-way">
       <div class="three-way__total"><span class="num">${fmt.bytes(total)}</span><span class="subtle">${hint}</span></div>
@@ -124,7 +124,7 @@ export function storage(S) {
           const drill = n.kind === 'directory';
           return html`
             <button class="tm ${drill ? 'tm--dir' : ''} tm--${n.kind}" role="listitem"
-              style="left:${(t.x / W * 100).toFixed(3)}%;top:${(t.y / H * 100).toFixed(3)}%;width:${(t.w / W * 100).toFixed(3)}%;height:${(t.h / H * 100).toFixed(3)}%;--share:${(n.allocated_bytes / total).toFixed(3)}"
+              data-css="left:${(t.x / W * 100).toFixed(3)}%;top:${(t.y / H * 100).toFixed(3)}%;width:${(t.w / W * 100).toFixed(3)}%;height:${(t.h / H * 100).toFixed(3)}%;--share:${(n.allocated_bytes / total).toFixed(3)}"
               data-action="${drill ? 'storage-open' : 'reveal'}" data-path="${n.path}"
               title="${n.name} — ${fmt.bytes(n.allocated_bytes)}${n.incomplete ? ' (partial)' : ''}">
               ${big ? html`<span class="tm__name">${raw(icon(KIND_ICON[n.kind] || 'file', 'icon icon--sm'))}${n.name}</span><span class="tm__size num">${fmt.bytes(n.allocated_bytes)}</span>` : ''}
@@ -140,7 +140,7 @@ export function storage(S) {
             <span class="storage-row__icon">${raw(icon(KIND_ICON[n.kind] || 'file', 'icon icon--sm'))}</span>
             <div class="item__main"><div class="item__name">${n.name}${n.permission_denied ? html` <span class="badge badge--review badge--plain">no permission</span>` : ''}${n.kind === 'mount-point' ? html` <span class="badge badge--plain">other volume</span>` : ''}</div>
               <div class="subtle">${n.kind === 'file' ? '' : `${n.file_count.toLocaleString()} files`}</div></div>
-            <span class="bar__track storage-row__bar"><span class="bar__fill" style="width:${Math.max(1, fmt.pct(n.allocated_bytes, total)).toFixed(1)}%"></span></span>
+            <span class="bar__track storage-row__bar"><span class="bar__fill" data-css="width:${Math.max(1, fmt.pct(n.allocated_bytes, total)).toFixed(1)}%"></span></span>
             <span class="item__size num">${fmt.bytes(n.allocated_bytes)}</span>
             ${n.kind === 'directory' ? html`<button class="btn btn--ghost btn--icon btn--sm" data-action="storage-open" data-path="${n.path}" aria-label="Open ${n.name}">${raw(icon('chevronRight', 'icon icon--sm'))}</button>` : revealBtn(n.path, n.name)}
           </div>`)}
@@ -283,7 +283,7 @@ export function media(S) {
         <div class="card-head"><h3>By type</h3></div>
         <div class="bars">${kinds.map((k) => html`
           <div class="bar" title="${k.kind}: ${fmt.bytes(k.size_bytes)}"><span class="bar__label">${k.kind[0].toUpperCase() + k.kind.slice(1)}s <span class="subtle">${k.file_count.toLocaleString()}</span></span>
-          <span class="bar__track"><span class="bar__fill" style="width:${Math.max(1.5, k.size_bytes / top * 100).toFixed(1)}%"></span></span><span class="bar__value num">${fmt.bytes(k.size_bytes)}</span></div>`)}</div>
+          <span class="bar__track"><span class="bar__fill" data-css="width:${Math.max(1.5, k.size_bytes / top * 100).toFixed(1)}%"></span></span><span class="bar__value num">${fmt.bytes(k.size_bytes)}</span></div>`)}</div>
       </section>
       <section class="card card--pad">
         <div class="card-head"><h3>Libraries</h3><span class="subtle">${t.cloud_placeholder_count ? `${t.cloud_placeholder_count.toLocaleString()} cloud-only files not counted` : ''}</span></div>
@@ -325,7 +325,7 @@ export function apps(S) {
             <span class="app-row__icon">${a.display_name.slice(0, 1)}</span>
             <div class="item__main"><div class="item__name">${a.display_name}${a.is_running ? html` <span class="badge badge--safe badge--plain">Running</span>` : ''}</div>
               <div class="subtle">${[a.version && `v${a.version}`, a.publisher].filter(Boolean).join(' · ') || a.bundle_id || ''}</div></div>
-            <span class="bar__track app-row__bar"><span class="bar__fill" style="width:${Math.max(1, a.total_bytes / top * 100).toFixed(1)}%"></span></span>
+            <span class="bar__track app-row__bar"><span class="bar__fill" data-css="width:${Math.max(1, a.total_bytes / top * 100).toFixed(1)}%"></span></span>
             <span class="item__size num">${fmt.bytes(a.total_bytes)}</span>
             ${raw(icon('chevronRight', 'icon icon--sm subtle'))}
           </button>`)}
@@ -360,7 +360,7 @@ export function appDetail(S) {
       <div class="card-head"><h3>Storage breakdown</h3></div>
       <div class="bars bars--wide">${parts.map(([l, v, hint]) => html`
         <div class="bar" title="${l}: ${fmt.bytes(v)}"><span class="bar__label">${l}<span class="subtle bar__hint">${hint}</span></span>
-        <span class="bar__track"><span class="bar__fill" style="width:${v ? Math.max(1.5, v / top * 100).toFixed(1) : 0}%"></span></span><span class="bar__value num">${fmt.bytes(v)}</span></div>`)}</div>
+        <span class="bar__track"><span class="bar__fill" data-css="width:${v ? Math.max(1.5, v / top * 100).toFixed(1) : 0}%"></span></span><span class="bar__value num">${fmt.bytes(v)}</span></div>`)}</div>
     </section>
     ${a.locations_skipped_permission.length ? skippedNote(a.locations_skipped_permission) : ''}
     <section class="card">

@@ -211,11 +211,24 @@ Fixed:
 - **UI:** media and "locations inspected" rows had no checkbox column but still used the checkbox grid, so long names overlapped the format label. They now have their own columns, and names wrap.
 
 **Not changed, needs the user's decision:**
-- `tauri.conf.json`: `"csp": null`, `withGlobalTauri: true`, `hardenedRuntime: false` (HANDOVER says ask first).
+- `tauri.conf.json`: CSP now set (see follow-up below); `withGlobalTauri: true` and `hardenedRuntime: false` unchanged.
 - Unknown `~/Library/Caches/*` folders of 50 MB or more, and `~/Library/Logs`, are SafeToClean.
 - On macOS, `$TMPDIR` is under `/var/folders`, outside home, so the delete step refuses temp items there.
 
 **Informational:** `reqwest`/`hyper` appear in `Cargo.lock` through `tauri` itself. No TLS crate and no app call site. The landing Dockerfile downloads installers without a checksum.
+
+**Follow-up (user approved): app Content-Security-Policy.** `tauri.conf.json` `app.security.csp` went from `null` to:
+`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+- **No inline styles allowed.** Views write dynamic sizes (bars, treemap tiles) as `data-css="…"`, and `applyInlineCss()` in `main.js` sets them through the CSSOM after each render, which the CSP permits. The values are numbers the views compute, never file names. `style="flex:1"` became the `.grow` class.
+- `'wasm-unsafe-eval'` is needed because the 3D model's decoder is WebAssembly. It allows WebAssembly only, not JavaScript `eval`.
+- **Verified:**
+  - Real app (Linux WebKitGTK): IPC data, fonts, dashboard bars and the storage treemap all render.
+  - Chromium with the identical policy: 0 violations, the 3D robot renders (a WebGL canvas), and Geist loads.
+  - Negative test: an injected `style=` attribute and an `onerror=` handler are both blocked and reported.
+- **Still open:**
+  - `withGlobalTauri: true` stays. The frontend has no bundler, and `ipc.js` uses `window.__TAURI__`. With strict `script-src`, injected script can't run anyway.
+  - `hardenedRuntime` is unchanged; decide at release (Phase 15, notarization).
+  - The policy needs a check in macOS WKWebView on a real Mac.
 
 **Benchmarks** (`examples/bench.rs` + `scripts/bench.sh`):
 - Each operation runs in its own process.

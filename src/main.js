@@ -84,6 +84,17 @@ const VIEWS = {
   robot: sys.robotProfile,
 };
 
+// Phase 14: the app's CSP allows no inline style attributes. Views write
+// dynamic sizes (bar widths, treemap tiles) as data-css="…", and this
+// applies them through the CSSOM, which the CSP permits. Values come only
+// from numbers the views compute, never from file names.
+function applyInlineCss(root) {
+  root.querySelectorAll('[data-css]').forEach((el) => {
+    el.style.cssText = el.dataset.css;
+    el.removeAttribute('data-css');
+  });
+}
+
 let mounted = false;
 function render() {
   const app = document.getElementById('app');
@@ -103,6 +114,7 @@ function render() {
 
   // indeterminate checkboxes can only be set from JS
   view.querySelectorAll('[data-indeterminate]').forEach((el) => { el.indeterminate = true; });
+  applyInlineCss(document.getElementById('app'));
   robot.attach(view);
   if (S.modal) document.querySelector('#modal-root [autofocus]')?.focus();
 }
