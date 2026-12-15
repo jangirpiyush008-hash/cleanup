@@ -172,6 +172,23 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 17b (2026-12-15) — App icon ✅ MacBot icon replaces the old one
+
+- The old maroon/pink icon is replaced by MacBot: a white robot bust (happy amber eyes, "M" chest badge) on a brand-amber tile.
+- Pipeline, all in `design/robot/icon/`:
+  1. `render_icon.py` renders `bust.png` from `macbot.blend` in Blender: orthographic camera, transparent background.
+  2. `compose.html` / `compose.cjs` lay out the tile in Playwright. The rounded tile follows Apple's 824/1024 grid → `app-icon.png`; `flat` gives a full-bleed version → `app-icon-flat.png`.
+  3. `make_icons.py` (Pillow) rewrites every file in `src-tauri/icons/`:
+     - macOS: `icon.png`, 32/128/256, `icon.iconset/*`, `icon.icns`.
+     - Windows: `icon.ico` (16–256) and the `Square*Logo` / `StoreLogo` files, all from the full-bleed master.
+- No `tauri.conf.json` change: same file names. A charcoal variant (`node compose.cjs out.png charcoal`) is kept as an alternative.
+- Website: added `landing/assets/apple-touch-icon.png` (180 px). The favicon SVG (robot face) is unchanged.
+- Verified:
+  - The rebuilt Linux app shows the new 32×32 icon in `_NET_WM_ICON`.
+  - `file` reports a valid ICNS and a 7-image ICO.
+  - 16 px is still recognisable.
+- The DMG shows the new icon from the next packaged build (Phase 15).
+
 ### Session 17 (2026-12-15) — Phase 14 ✅ Testing, benchmarks, security review
 
 **Test matrix — all green:**
