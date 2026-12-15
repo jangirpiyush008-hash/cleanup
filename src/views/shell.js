@@ -84,14 +84,30 @@ export function pageHead({ eyebrow, title, sub, actions }) {
     </header>`;
 }
 
-/** Loading / error / empty states for data screens. Never fake content. */
-export function loadState(slot, { what, onRetry }) {
+/** Loading / stopped / error states for data screens. Never fake content.
+ *  Phase 13: a running report can be stopped; "Try again" re-runs the same
+ *  call (`retry` with the slot's key) unless the screen passes `onRetry`. */
+export function loadState(slot, { what, onRetry } = {}) {
+  const retry = onRetry || (slot?.key ? 'retry' : null);
+  const retryBtn = (label) => (retry
+    ? html`<button class="btn btn--secondary btn--sm" data-action="${retry}" data-key="${slot?.key || ''}">${label}</button>`
+    : '');
   if (!slot || slot.status === 'loading') {
     return html`
       <div class="card card--pad state-card" role="status">
         <div class="spinner"></div>
-        <div><div class="state-card__title">Reading ${what}…</div>
+        <div style="flex:1"><div class="state-card__title">Reading ${what}…</div>
         <div class="subtle">Read-only. Nothing is changed while this runs.</div></div>
+        ${slot?.task ? html`<button class="btn btn--ghost btn--sm" data-action="stop-task" data-key="${slot.key}">${raw(icon('x', 'icon icon--sm'))} Stop</button>` : ''}
+      </div>`;
+  }
+  if (slot.status === 'stopped') {
+    return html`
+      <div class="card card--pad state-card" role="status">
+        ${raw(icon('info', 'icon icon--lg'))}
+        <div style="flex:1"><div class="state-card__title">Stopped</div>
+        <div class="subtle">You stopped reading ${what}. Nothing was changed, and no partial results are shown.</div></div>
+        ${retryBtn('Start again')}
       </div>`;
   }
   if (slot.status === 'error') {
@@ -100,7 +116,7 @@ export function loadState(slot, { what, onRetry }) {
         ${raw(icon('alert', 'icon icon--lg'))}
         <div style="flex:1"><div class="state-card__title">Couldn’t read ${what}</div>
         <div class="subtle">${String(slot.error)}</div></div>
-        ${onRetry ? html`<button class="btn btn--secondary btn--sm" data-action="${onRetry}">Try again</button>` : ''}
+        ${retryBtn('Try again')}
       </div>`;
   }
   return null;

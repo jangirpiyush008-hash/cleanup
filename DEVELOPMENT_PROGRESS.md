@@ -172,6 +172,48 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 16 (2026-12-15) — Phase 13 ✅ Integration / end-to-end wiring
+
+**Every report screen can be stopped.** Before this, only the main scan and the storage map could be cancelled; duplicates, similar photos, media, apps, WhatsApp, messaging and browsers each made a private cancel flag nobody could reach. The storage map also shared the main scan's `current_cancel` slot and cleared it when it finished, which could orphan a running scan's Stop button.
+- `TaskRegistry` in `SessionState`: one cancel flag per named task (`apps`, `whatsapp`, `messaging`, `browsers`, `media`, `duplicates`, `near`, `storage`). Re-running a task stops the older run; a finishing run only removes its own entry (`Arc::ptr_eq`).
+- `run_report(state, task, f)` runs every report on the blocking pool under its task. A stopped run returns `Err("cancelled")`, so **a partial report is never shown as a complete one**.
+- New command `cancel_task(task) -> bool`. `cancel_scan` is unchanged and only ever touches the main scan.
+
+**Frontend:**
+- The loading card has a **Stop** button. A stopped screen says "Stopped. Nothing was changed, and no partial results are shown." with **Start again**.
+- `load()` tags every run with a token, so a late result after Stop (or after a newer run) is dropped.
+- **Fixed "Try again"**: it never worked on Apps/WhatsApp/Messaging/Browsers/Media/Permissions, because the button sent no `data-key`. Retry now re-runs exactly the call that failed, including the same storage-map folder.
+- Large files: Stop calls `cancel_scan`; a stopped scan (`scanners_cancelled`) shows as Stopped, not as "No files over…".
+
+**Custom folders for duplicates and media:**
+- `duplicate_report`, `near_duplicate_report` and `media_report` take an optional `root`, validated exactly like a folder-scan root (`validate_scan_root`: canonical, exists, is a folder), and passed to the existing `build_with*` entry points.
+- The UI has **Choose…** and **Personal folders** buttons, and the subtitle shows which folders are being read.
+- Duplicates also gets a Refresh button.
+
+**Tauri-free scan pipeline:** `commands::scan_blocking(ctx, mode, started)` holds the whole scan (parallel scanners → fingerprint every item → coverage → report). The `scan` command now just wraps it.
+
+**End-to-end tests — `src-tauri/tests/e2e.rs` (new, its own test binary):**
+1. Folder scan → large file found, Protected, fingerprinted → dry run refuses → cleanup skips → file untouched.
+2. Stale session id, unknown id, or no report → selection rejected before any filesystem work.
+3. A pre-cancelled scan reports `scanners_cancelled` with no items.
+4. Task registry: stop by name, re-run stops the old run, an old run's finish doesn't drop the new entry.
+5. (Linux only) Sandboxed `$HOME`: Quick scan finds `~/.npm` as SafeToClean → dry run passes and moves nothing → folder grows >10× → cleanup refuses it → re-scan → cleanup moves it to the **sandboxed** Trash (`$HOME/.local/share/Trash`), never deletes. macOS/Windows skip this one because their system Trash ignores `$HOME`.
+
+Plus a unit test for `report_root`: none, a folder, a file, and a missing path.
+
+**Verified:**
+- `cargo test --lib`: 96 passed, 2 failed (the same pre-existing Linux-only `browser_data::build_includes_every_known_browser` and `messaging_apps::build_returns_all_profiles`).
+- `cargo test --test e2e`: 5/5.
+- `cargo check --lib --tests` is clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
+- Real app under Xvfb, with 400 identical 1 MB files in `~/Pictures`:
+  - Duplicates → Stop: the card switches to Stopped and the process drops to 0 % CPU.
+  - Start again → 1 group, 399 MB extra, every copy Protected.
+  - The storage map still works through the registry.
+
+**Safety:** no new deletion path, no network, no new dependency. Every new code path is read-only. Folder roots are validated before any scanner sees them.
+
+**Not done (Phase 14):** benchmark cold vs warm cache, and a security pass over every scanner. Smaller scanners (browsers, messaging, WhatsApp, apps) only check cancel between folders, so Stop drops their result immediately but the walk of the current folder finishes.
+
 ### Session 15 (2026-12-15) — Phase 12 ✅ MacBot progress (SQLite gamification)
 
 **New dependency (approved by user):** `rusqlite 0.31` with `bundled` (SQLite compiled in; ~1–1.5 MB in the release binary; needs the C compiler Tauri builds already require). Chosen for MSRV 1.75.

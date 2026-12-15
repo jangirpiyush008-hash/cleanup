@@ -30,6 +30,9 @@ use tauri::Emitter;
 pub struct SessionState {
     pub last_report: Mutex<Option<ScanReport>>,
     pub current_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Phase 13: cancel flags for the read-only report screens
+    /// (duplicates, media, storage …), keyed by task name.
+    pub tasks: TaskRegistry,
 }
 
 impl Default for SessionState {
@@ -37,8 +40,86 @@ impl Default for SessionState {
         Self {
             last_report: Mutex::new(None),
             current_cancel: Mutex::new(None),
+            tasks: TaskRegistry::default(),
         }
     }
+}
+
+/// Error string a report command returns when it was stopped. The
+/// frontend shows "Stopped" for it instead of an error.
+pub const CANCELLED: &str = "cancelled";
+
+/// Phase 13: one cancel flag per running report, keyed by task name
+/// ("duplicates", "media", "storage" …). Each report screen can be stopped
+/// on its own without touching the main scan's flag. Starting a task that
+/// is already running stops the older run first.
+#[derive(Default)]
+pub struct TaskRegistry(Mutex<HashMap<String, Arc<AtomicBool>>>);
+
+impl TaskRegistry {
+    pub fn begin(&self, name: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut map) = self.0.lock() {
+            if let Some(old) = map.insert(name.to_string(), flag.clone()) {
+                old.store(true, Ordering::Relaxed);
+            }
+        }
+        flag
+    }
+
+    /// Drop the entry, but only if it is still this run's flag.
+    pub fn finish(&self, name: &str, flag: &Arc<AtomicBool>) {
+        if let Ok(mut map) = self.0.lock() {
+            if map.get(name).map_or(false, |f| Arc::ptr_eq(f, flag)) {
+                map.remove(name);
+            }
+        }
+    }
+
+    pub fn cancel(&self, name: &str) -> bool {
+        match self.0.lock() {
+            Ok(map) => match map.get(name) {
+                Some(f) => {
+                    f.store(true, Ordering::Relaxed);
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    pub fn running(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.0.lock().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        v.sort();
+        v
+    }
+}
+
+/// Run a read-only report on a blocking thread as a named, cancellable
+/// task. A run that was stopped returns `Err(CANCELLED)` so a partial
+/// report is never shown as a complete one.
+async fn run_report<T, F>(state: &SessionState, task: &'static str, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(Arc<AtomicBool>) -> T + Send + 'static,
+{
+    let cancel = state.tasks.begin(task);
+    let flag = cancel.clone();
+    let out = tokio::task::spawn_blocking(move || f(flag))
+        .await
+        .map_err(|e| format!("{} task failed: {}", task, e));
+    state.tasks.finish(task, &cancel);
+    let out = out?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED.to_string());
+    }
+    Ok(out)
+}
+
+/// A fresh context for a report run over the default (home) roots.
+fn report_ctx(cancel: Arc<AtomicBool>) -> ScanContext {
+    ScanContext::new(uuid::Uuid::new_v4().to_string(), ScanMode::Deep, None, cancel, None)
 }
 
 #[tauri::command]
@@ -100,77 +181,13 @@ pub async fn scan(
         Some(tx),
     )
     .with_large_file_threshold(large_threshold);
-    // Clones are cheap — ScanContext holds Arc/AtomicBool/Arc<Mutex>, all shared.
-    // One clone for the blocking worker, one kept here to read the final snapshot.
-    let ctx_for_work = ctx.clone();
-    let ctx_for_snapshot = ctx.clone();
     let mode = req.mode;
-
-    // Run selected scanners in parallel on the blocking pool using rayon.
-    // Each scanner is independent; results merge at the end.
-    let outcomes: Vec<(String, ScanOutcome)> = tokio::task::spawn_blocking(move || {
-        use rayon::prelude::*;
-        let scanners = scanners_for_mode(mode);
-        scanners
-            .into_par_iter()
-            .map(|s| {
-                let name = s.name().to_string();
-                ctx_for_work.emit_progress(&name, 0, false);
-                if ctx_for_work.is_cancelled() {
-                    return (name, ScanOutcome { items: vec![], errors: vec![] });
-                }
-                let out = s.scan(&ctx_for_work);
-                ctx_for_work.emit_progress(&name, out.items.len(), true);
-                (name, out)
-            })
-            .collect()
-    })
-    .await
-    .map_err(|e| format!("scan task failed: {}", e))?;
-
-    let cancelled = cancel.load(Ordering::Relaxed);
-    let mut items = Vec::new();
-    let mut errors = Vec::new();
-    let mut scanners_run = Vec::new();
-    for (name, out) in outcomes {
-        scanners_run.push(name);
-        items.extend(out.items);
-        errors.extend(out.errors);
-    }
-
-    // Phase 10: snapshot every item (identity, mtime, size, small-file
-    // hash) so cleanup can prove nothing changed since the user reviewed it.
-    let items = tokio::task::spawn_blocking(move || {
-        use rayon::prelude::*;
-        items.par_iter_mut().for_each(|i| {
-            i.fingerprint = crate::safety::fingerprint::capture(std::path::Path::new(&i.path));
-        });
-        items
-    })
-    .await
-    .map_err(|e| format!("fingerprint task failed: {}", e))?;
-
-    let vol = platform::home_volume_stats();
-    let coverage = ctx_for_snapshot.coverage_snapshot(scanners_run, cancelled);
-
-    // Drop every ScanContext handle to close the last tx sender, then wait
-    // for the event forwarder to drain and exit cleanly.
-    drop(ctx);
-    drop(ctx_for_snapshot);
+    // The context (and with it the last progress sender) is dropped when
+    // the blocking work ends, so the event forwarder drains and exits.
+    let report = tokio::task::spawn_blocking(move || scan_blocking(&ctx, mode, started))
+        .await
+        .map_err(|e| format!("scan task failed: {}", e))?;
     let _ = event_task.await;
-
-    let report = ScanReport {
-        session_id: session_id.clone(),
-        mode: req.mode,
-        started_at: started,
-        finished_at: chrono::Utc::now(),
-        items,
-        errors,
-        coverage,
-        volume_total: vol.total,
-        volume_free: vol.free,
-        volume_used: vol.used,
-    };
 
     // Cache for cleanup lookup.
     if let Ok(mut guard) = state.last_report.lock() {
@@ -198,6 +215,57 @@ pub async fn scan(
     Ok(report)
 }
 
+/// Phase 13: the whole scan pipeline without Tauri — run the mode's
+/// scanners in parallel, fingerprint every item, snapshot coverage and
+/// volume stats. The `scan` command wraps it; the end-to-end tests call it
+/// directly. Read-only.
+pub fn scan_blocking(ctx: &ScanContext, mode: ScanMode, started: chrono::DateTime<chrono::Utc>) -> ScanReport {
+    use rayon::prelude::*;
+    let outcomes: Vec<(String, ScanOutcome)> = scanners_for_mode(mode)
+        .into_par_iter()
+        .map(|s| {
+            let name = s.name().to_string();
+            ctx.emit_progress(&name, 0, false);
+            if ctx.is_cancelled() {
+                return (name, ScanOutcome { items: vec![], errors: vec![] });
+            }
+            let out = s.scan(ctx);
+            ctx.emit_progress(&name, out.items.len(), true);
+            (name, out)
+        })
+        .collect();
+
+    let cancelled = ctx.is_cancelled();
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+    let mut scanners_run = Vec::new();
+    for (name, out) in outcomes {
+        scanners_run.push(name);
+        items.extend(out.items);
+        errors.extend(out.errors);
+    }
+
+    // Phase 10: snapshot every item (identity, mtime, size, small-file
+    // hash) so cleanup can prove nothing changed since the user reviewed it.
+    items.par_iter_mut().for_each(|i: &mut ScanItem| {
+        i.fingerprint = crate::safety::fingerprint::capture(std::path::Path::new(&i.path));
+    });
+
+    let vol = platform::home_volume_stats();
+    ScanReport {
+        session_id: ctx.session_id.clone(),
+        mode,
+        started_at: started,
+        finished_at: chrono::Utc::now(),
+        items,
+        errors,
+        coverage: ctx.coverage_snapshot(scanners_run, cancelled),
+        volume_total: vol.total,
+        volume_free: vol.free,
+        volume_used: vol.used,
+    }
+}
+
 #[tauri::command]
 pub async fn cancel_scan(state: tauri::State<'_, SessionState>) -> Result<bool, String> {
     if let Ok(guard) = state.current_cancel.lock() {
@@ -207,6 +275,14 @@ pub async fn cancel_scan(state: tauri::State<'_, SessionState>) -> Result<bool, 
         }
     }
     Ok(false)
+}
+
+/// Phase 13: stop one running report screen ("duplicates", "near",
+/// "media", "storage", "apps", "whatsapp", "messaging", "browsers").
+/// Returns whether such a task was running.
+#[tauri::command]
+pub async fn cancel_task(state: tauri::State<'_, SessionState>, task: String) -> Result<bool, String> {
+    Ok(state.tasks.cancel(&task))
 }
 
 #[tauri::command]
@@ -449,20 +525,10 @@ fn open_trash_platform() -> std::io::Result<()> {
 /// Returns the structured per-app storage inventory. Read-only — does not
 /// propose or perform any cleanup.
 #[tauri::command]
-pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::application_inventory::build(&ctx)
-    })
-    .await
-    .map_err(|e| format!("app_inventory task failed: {}", e))
+pub async fn app_inventory(
+    state: tauri::State<'_, SessionState>,
+) -> Result<crate::models::AppInventory, String> {
+    run_report(&state, "apps", move |cancel| crate::scanners::application_inventory::build(&report_ctx(cancel))).await
 }
 
 // ─── Phase 5a: WhatsApp analyzer ──────────────────────────────────
@@ -478,26 +544,16 @@ pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
 /// candidates). This gives the Browser Cleaner screen a profile-aware
 /// breakdown across Chrome / Brave / Edge / Arc / Dia / Firefox / Safari.
 #[tauri::command]
-pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::browser_data::build(&ctx)
-    })
-    .await
-    .map_err(|e| format!("browser_data_report task failed: {}", e))
+pub async fn browser_data_report(
+    state: tauri::State<'_, SessionState>,
+) -> Result<crate::models::BrowserDataReport, String> {
+    run_report(&state, "browsers", move |cancel| crate::scanners::browser_data::build(&report_ctx(cancel))).await
 }
 
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
 /// Phase 9: size tree for the treemap. `root` defaults to the home folder;
 /// a supplied root is validated like a CustomFolder scan root. Read-only,
-/// stays on one filesystem. Cancellable via `cancel_scan`.
+/// stays on one filesystem. Cancellable via `cancel_task("storage")`.
 #[tauri::command]
 pub async fn storage_explorer(
     state: tauri::State<'_, SessionState>,
@@ -511,20 +567,11 @@ pub async fn storage_explorer(
         None => platform::home(),
     };
     let opts = ExploreOptions::clamped(max_depth, top_children);
-    let cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.current_cancel.lock() {
-        *guard = Some(cancel.clone());
-    }
-    let report = tokio::task::spawn_blocking(move || {
+    run_report(&state, "storage", move |cancel| {
         let ctx = ScanContext::new(uuid::Uuid::new_v4().to_string(), ScanMode::CustomFolder, Some(root.clone()), cancel, None);
         explore(&ctx, &root, opts)
     })
     .await
-    .map_err(|e| format!("storage_explorer task failed: {}", e));
-    if let Ok(mut guard) = state.current_cancel.lock() {
-        *guard = None;
-    }
-    report
 }
 
 /// Phase 9: large-file threshold presets for the UI.
@@ -538,21 +585,40 @@ pub async fn large_file_presets() -> Vec<crate::models::LargeFilePreset> {
 /// max Hamming distance of 64 bits (default 8, clamped to 16).
 #[tauri::command]
 pub async fn near_duplicate_report(
+    state: tauri::State<'_, SessionState>,
     threshold: Option<u32>,
+    root: Option<String>,
 ) -> Result<crate::models::NearDuplicateReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::near_duplicates::build(&ctx, threshold)
+    use crate::scanners::near_duplicates::{build, build_with, NearOptions, NearRoot, DEFAULT_THRESHOLD};
+    let root = report_root(root.as_deref())?;
+    run_report(&state, "near", move |cancel| {
+        let ctx = report_ctx(cancel);
+        match root {
+            None => build(&ctx, threshold),
+            Some((label, path)) => {
+                let opts = NearOptions { threshold: threshold.unwrap_or(DEFAULT_THRESHOLD).min(16), ..Default::default() };
+                build_with(&ctx, &[NearRoot { label, path }], &opts)
+            }
+        }
     })
     .await
-    .map_err(|e| format!("near_duplicate_report task failed: {}", e))
+}
+
+/// Phase 13: an optional folder for the duplicates / similar photos /
+/// media screens. Validated exactly like a folder-scan root (canonical,
+/// exists, is a folder). `None` means the default personal folders.
+fn report_root(root: Option<&str>) -> Result<Option<(String, PathBuf)>, String> {
+    match root {
+        None => Ok(None),
+        Some(p) => {
+            let path = crate::scanners::storage_explorer::validate_scan_root(ScanMode::CustomFolder, p)?;
+            let label = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            Ok(Some((label, path)))
+        }
+    }
 }
 
 /// Phase 8a: exact-duplicate report over the personal folders. Read-only;
@@ -560,75 +626,57 @@ pub async fn near_duplicate_report(
 /// `min_size_bytes` defaults to 1 MB.
 #[tauri::command]
 pub async fn duplicate_report(
+    state: tauri::State<'_, SessionState>,
     min_size_bytes: Option<u64>,
+    root: Option<String>,
 ) -> Result<crate::models::DuplicateReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::duplicates::build(&ctx, min_size_bytes)
+    use crate::scanners::duplicates::{build, build_with, DupOptions, DupRoot, DEFAULT_MIN_SIZE};
+    let root = report_root(root.as_deref())?;
+    run_report(&state, "duplicates", move |cancel| {
+        let ctx = report_ctx(cancel);
+        match root {
+            None => build(&ctx, min_size_bytes),
+            Some((label, path)) => {
+                let opts = DupOptions { min_size: min_size_bytes.unwrap_or(DEFAULT_MIN_SIZE), ..Default::default() };
+                build_with(&ctx, &[DupRoot { label, path }], &opts)
+            }
+        }
     })
     .await
-    .map_err(|e| format!("duplicate_report task failed: {}", e))
 }
 
 /// Phase 7: informational photos + media report over ~/Pictures,
 /// ~/Movies (Videos on Windows) and ~/Downloads. Read-only, stat-only;
 /// produces no cleanup candidates.
 #[tauri::command]
-pub async fn media_report() -> Result<crate::models::MediaReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::photo_library::build(&ctx)
+pub async fn media_report(
+    state: tauri::State<'_, SessionState>,
+    root: Option<String>,
+) -> Result<crate::models::MediaReport, String> {
+    use crate::scanners::photo_library::{build, build_with_roots, MediaRoot};
+    let root = report_root(root.as_deref())?;
+    run_report(&state, "media", move |cancel| {
+        let ctx = report_ctx(cancel);
+        match root {
+            None => build(&ctx),
+            Some((label, path)) => build_with_roots(&ctx, &[MediaRoot { label, path }]),
+        }
     })
     .await
-    .map_err(|e| format!("media_report task failed: {}", e))
 }
 
 #[tauri::command]
-pub async fn messaging_report() -> Result<crate::models::MessagingReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::messaging_apps::build(&ctx)
-    })
-    .await
-    .map_err(|e| format!("messaging_report task failed: {}", e))
+pub async fn messaging_report(
+    state: tauri::State<'_, SessionState>,
+) -> Result<crate::models::MessagingReport, String> {
+    run_report(&state, "messaging", move |cancel| crate::scanners::messaging_apps::build(&report_ctx(cancel))).await
 }
 
 #[tauri::command]
-pub async fn whatsapp_report() -> Result<crate::models::WhatsAppReport, String> {
-    tokio::task::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ScanContext::new(
-            uuid::Uuid::new_v4().to_string(),
-            ScanMode::Deep,
-            None,
-            cancel,
-            None,
-        );
-        crate::scanners::whatsapp_analyzer::build(&ctx)
-    })
-    .await
-    .map_err(|e| format!("whatsapp_report task failed: {}", e))
+pub async fn whatsapp_report(
+    state: tauri::State<'_, SessionState>,
+) -> Result<crate::models::WhatsAppReport, String> {
+    run_report(&state, "whatsapp", move |cancel| crate::scanners::whatsapp_analyzer::build(&report_ctx(cancel))).await
 }
 
 // ─── Phase 3: Permission manager ──────────────────────────────────
@@ -751,6 +799,21 @@ mod tests {
         assert!(!v[1].would_move && v[1].reason.as_deref().unwrap().contains("Protected"));
         assert!(!v[2].would_move);
         assert!(f.exists(), "a dry run must never move anything");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn report_root_is_validated_like_a_folder_scan() {
+        assert!(report_root(None).unwrap().is_none(), "no root = personal folders");
+        let dir = std::env::temp_dir().join(format!("mc-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (label, path) = report_root(Some(dir.to_str().unwrap())).unwrap().unwrap();
+        assert_eq!(path, dir.canonicalize().unwrap());
+        assert!(label.starts_with("mc-root-"));
+        let file = dir.join("f.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(report_root(Some(file.to_str().unwrap())).is_err(), "a file is not a folder");
+        assert!(report_root(Some("/definitely/not/here")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

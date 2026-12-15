@@ -141,7 +141,7 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 10 | Deletion safety hardening | ✅ | Phase 10 commit | Backend now enforces Protected; fingerprint re-verify (mount/inode/mtime/size/hash); SHA-256 ids. **UAC prompt NOT built — conflicts with "no privilege escalation"; awaiting user decision** |
 | 11 | **UI redesign + robot companion** 🔴 | ✅ | 2026-12-15 | Brand kit, 3D MacBot (Blender → GLB, 10 clips, 10 faces, companion mode), 21 app screens on real IPC, real dry run, single-page website with direct Mac download. See session 14 |
 | 12 | Gamification (SQLite persistence) | ✅ | 2026-12-15 | rusqlite (bundled); XP for careful actions, never bytes; levels 1–7; 10 achievements; activity log in SQLite. See session 15 |
-| 13 | Integration / end-to-end wiring | ⏳ | | After 11 lands |
+| 13 | Integration / end-to-end wiring | ✅ | 2026-12-15 | Every report screen stoppable (task registry + Stop/Start again); Try again fixed; custom folders for duplicates/media; Tauri-free `scan_blocking`; `tests/e2e.rs` scan → dry run → Trash in a sandboxed home. See session 16 |
 | 14 | Testing, benchmarking, security review | ⏳ | | |
 | 15 | **Production release** (signing, notarization, installers) | ⏳ | | **Hand back to the originating session for this** — see §10 |
 

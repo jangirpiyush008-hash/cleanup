@@ -12,7 +12,7 @@ export function permissions(S) {
   const slot = S.data.permissions;
   const head = pageHead({ eyebrow: 'Safety', title: 'Permissions', sub: 'What Mac Cleaner can read, why, and how to change it. MacBot never changes permissions for you.',
     actions: html`<button class="btn btn--secondary" data-action="refresh-permissions">${raw(icon('refresh', 'icon icon--sm'))} Check again</button>` });
-  const st = loadState(slot, { what: 'permissions', onRetry: 'refresh-permissions' });
+  const st = loadState(slot, { what: 'permissions' });
   if (st) return html`${head}${st}`;
   const r = slot.data;
   return html`

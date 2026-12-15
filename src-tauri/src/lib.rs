@@ -31,6 +31,7 @@ pub fn run() {
             commands::volume_stats,
             commands::scan,
             commands::cancel_scan,
+            commands::cancel_task,
             commands::is_app_running,
             commands::cleanup,
             commands::cleanup_preflight,

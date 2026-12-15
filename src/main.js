@@ -49,6 +49,8 @@ const S = {
   appSel: null,
   storageRoot: null,
   dupTab: 'exact',
+  dupRoot: null, // Phase 13: null = personal folders
+  mediaRoot: null,
 };
 window.__mc = S; // handy in devtools; holds nothing that isn't already on screen
 
@@ -126,7 +128,7 @@ const LOADERS = {
   whatsapp: ['whatsapp', () => api.whatsapp()],
   messaging: ['messaging', () => api.messaging()],
   browsers: ['browsers', () => api.browsers()],
-  media: ['media', () => api.media()],
+  media: ['media', () => api.media(S.mediaRoot)],
   permissions: ['permissions', () => api.permissions()],
 };
 function onEnter(route) {
@@ -139,33 +141,77 @@ function onEnter(route) {
   if (route === 'review') { S.preflight = null; checkRunningApps(); }
   if (route === 'coverage' && S.lastScan) recordUi('coverage_viewed');
   if (route === 'scan' && !S.presets.length) api.largeFilePresets().then((p) => { S.presets = p; render(); }).catch(() => {});
-  if (route === 'duplicates' && !S.data.duplicates) load('duplicates', () => api.duplicates(null), onDuplicates);
+  if (route === 'duplicates' && !S.data.duplicates) loadDuplicates();
   if (route === 'storage' && !S.data.storage) loadStorage(null);
 }
 
 // While a screen's data loads MacBot is "inspecting" (it roams the window in
 // companion mode); when the real result lands it settles back down.
+// Phase 13: every report runs as a named backend task, so the loading card
+// can stop it (cancel_task) and "Try again" re-runs exactly the same call.
 const QUIET_LOADS = new Set(['permissions']);
+const STOPPABLE = new Set(['apps', 'whatsapp', 'messaging', 'browsers', 'media', 'duplicates', 'near', 'storage']);
+const RUNS = {};
+let loadSeq = 0;
 async function load(key, fn, after) {
   const visible = !QUIET_LOADS.has(key);
-  S.data[key] = { status: 'loading' };
+  const token = ++loadSeq;
+  RUNS[key] = { fn, after };
+  S.data[key] = { status: 'loading', key, task: STOPPABLE.has(key) ? key : null, token };
   if (visible && !S.scanning) robot.setState('inspecting');
   render();
+  let d;
   try {
-    const d = await fn();
-    S.data[key] = { status: 'ready', data: d };
-    if (key === 'permissions') S.permissions = d;
-    if (visible && !S.scanning) robot.setState('happy');
-    after?.(d);
+    d = await fn();
   } catch (e) {
-    S.data[key] = { status: 'error', error: e?.message || String(e) };
+    if (S.data[key]?.token !== token) return; // stopped or superseded
+    const msg = e?.message || String(e);
+    S.data[key] = msg === 'cancelled' ? { status: 'stopped', key } : { status: 'error', key, error: msg };
     if (visible && !S.scanning) robot.setState('idle');
+    render();
+    return;
   }
+  if (S.data[key]?.token !== token) return; // a late result after Stop is dropped
+  S.data[key] = { status: 'ready', key, data: d };
+  if (key === 'permissions') S.permissions = d;
+  if (visible && !S.scanning) robot.setState('happy');
+  after?.(d);
   render();
+}
+
+function stopTask(key) {
+  const slot = S.data[key];
+  if (!slot || slot.status !== 'loading' || !slot.task) return;
+  S.data[key] = { status: 'stopped', key };
+  if (!S.scanning) robot.setState('idle');
+  render();
+  const stop = slot.task === 'scan' ? api.cancelScan() : api.cancelTask(slot.task);
+  stop.catch(() => { /* the result is dropped either way */ });
+}
+
+function retryTask(key) {
+  if (key === 'large') return runLargeScan();
+  const r = RUNS[key];
+  if (r) load(key, r.fn, r.after);
 }
 
 function onDuplicates(d) {
   if (d.groups?.length && S.route === 'duplicates') robot.react('duplicates');
+}
+function loadDuplicates() { const root = S.dupRoot; load('duplicates', () => api.duplicates(null, root), onDuplicates); }
+function loadNear() { const root = S.dupRoot; load('near', () => api.nearDuplicates(null, root), onDuplicates); }
+
+// Phase 13: duplicates and media can look at one chosen folder instead of
+// the personal folders. Changing it drops the old results and re-reads.
+function setDupRoot(root) {
+  S.dupRoot = root;
+  delete S.data.duplicates; delete S.data.near;
+  if (S.dupTab === 'similar') loadNear(); else loadDuplicates();
+}
+function setMediaRoot(root) {
+  S.mediaRoot = root;
+  const r = root;
+  load('media', () => api.media(r));
 }
 
 function loadStorage(root, depth) {
@@ -303,7 +349,9 @@ const ACTIONS = {
   'open-trash': async () => { try { await api.openTrash(); } catch (e) { toast(String(e), 'error'); } },
 
   // data screens
-  'reload': (d) => { delete S.data[d.key]; onEnter(S.route); if (!LOADERS[S.route]) render(); },
+  'reload': (d) => retryTask(d.key),
+  'retry': (d) => retryTask(d.key),
+  'stop-task': (d) => stopTask(d.key),
   'open-app': (d) => { S.appSel = d.path; go('app'); },
   'storage-open': (d) => loadStorage(d.path),
   'storage-up': () => {
@@ -316,11 +364,15 @@ const ACTIONS = {
   'storage-pick': async () => { const p = await pickFolder('Choose a folder to map').catch(() => null); if (p) loadStorage(Array.isArray(p) ? p[0] : p); },
   'dup-tab': (d) => {
     S.dupTab = d.tab;
-    if (d.tab === 'similar' && !S.data.near) load('near', () => api.nearDuplicates(null), (r) => { if (r.groups?.length) robot.react('duplicates'); });
+    if (d.tab === 'similar' && !S.data.near) loadNear();
     render();
   },
   'large-pick': async () => { const p = await pickFolder('Choose a folder').catch(() => null); if (p) { S.largeRoot = Array.isArray(p) ? p[0] : p; render(); } },
   'large-run': () => runLargeScan(),
+  'dup-pick': async () => { const p = await pickFolder('Choose a folder to check for duplicates').catch(() => null); if (p) setDupRoot(Array.isArray(p) ? p[0] : p); },
+  'dup-default': () => setDupRoot(null),
+  'media-pick': async () => { const p = await pickFolder('Choose a folder of photos or videos').catch(() => null); if (p) setMediaRoot(Array.isArray(p) ? p[0] : p); },
+  'media-default': () => setMediaRoot(null),
   'large-threshold': (d) => { S.scanOpts.threshold = Number(d.bytes); setPref(KEY.threshold, d.bytes); if (!S.presets.length) api.largeFilePresets().then((p) => { S.presets = p; render(); }); render(); },
 
   // settings
@@ -463,15 +515,20 @@ async function runLargeScan() {
   if (!root || S.scanning) return;
   S.report = null;
   S.selection.clear();
-  S.data.large = { status: 'loading' };
+  const token = ++loadSeq;
+  S.data.large = { status: 'loading', key: 'large', task: 'scan', token };
   robot.setState('inspecting');
   render();
   try {
     const report = await api.scan({ mode: 'custom-folder', root, large_file_threshold: S.scanOpts.threshold || null });
-    S.data.large = { status: 'ready', data: report, root };
+    if (S.data.large?.token !== token) return; // stopped
+    S.data.large = report.coverage?.scanners_cancelled
+      ? { status: 'stopped', key: 'large' }
+      : { status: 'ready', key: 'large', data: report, root };
     robot.setState('happy');
   } catch (e) {
-    S.data.large = { status: 'error', error: e?.message || String(e) };
+    if (S.data.large?.token !== token) return;
+    S.data.large = { status: 'error', key: 'large', error: e?.message || String(e) };
     robot.setState('error');
   }
   render();

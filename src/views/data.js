@@ -101,7 +101,7 @@ export function storage(S) {
       <button class="btn btn--ghost" data-action="storage-home">Home</button>
       <button class="btn btn--secondary" data-action="storage-pick">${raw(icon('folder', 'icon icon--sm'))} Choose…</button>`,
   });
-  const st = loadState(slot, { what: 'folder sizes', onRetry: 'storage-home' });
+  const st = loadState(slot, { what: 'folder sizes' });
   if (st) return html`${head}${st}`;
   const kids = r.tree.children.filter((c) => c.allocated_bytes > 0).sort((a, b) => b.allocated_bytes - a.allocated_bytes);
   const W = 1000, H = 560;
@@ -195,14 +195,18 @@ export function duplicates(S) {
   const tab = S.dupTab;
   const head = pageHead({
     eyebrow: 'Duplicates', title: tab === 'exact' ? 'Identical files' : 'Similar photos',
-    sub: tab === 'exact' ? 'Matched by size, then content hash, then byte-for-byte comparison. MacBot suggests which copy to keep; you decide.' : 'Visually similar images (resized, re-saved or lightly edited). Suggestions only — similar is not identical.',
+    sub: html`${tab === 'exact' ? 'Matched by size, then content hash, then byte-for-byte comparison. MacBot suggests which copy to keep; you decide.' : 'Visually similar images (resized, re-saved or lightly edited). Suggestions only — similar is not identical.'}
+      <span class="where">Looking in <b>${S.dupRoot ? html`<span class="mono">${placeLabel(S.dupRoot, S)}</span>` : 'Downloads, Desktop, Documents, Pictures, Movies and Music'}</b></span>`,
     actions: html`<div class="seg" role="tablist">
       <button class="seg__btn" role="tab" aria-selected="${tab === 'exact'}" data-action="dup-tab" data-tab="exact">Identical</button>
       <button class="seg__btn" role="tab" aria-selected="${tab === 'similar'}" data-action="dup-tab" data-tab="similar">Similar photos</button>
-    </div>`,
+    </div>
+    ${S.dupRoot ? html`<button class="btn btn--ghost" data-action="dup-default">Personal folders</button>` : ''}
+    <button class="btn btn--secondary" data-action="dup-pick">${raw(icon('folder', 'icon icon--sm'))} Choose…</button>
+    ${reloadBtn(tab === 'exact' ? 'duplicates' : 'near')}`,
   });
   const slot = tab === 'exact' ? S.data.duplicates : S.data.near;
-  const st = loadState(slot, { what: tab === 'exact' ? 'files for duplicates' : 'photos', onRetry: null });
+  const st = loadState(slot, { what: tab === 'exact' ? 'files for duplicates' : 'photos' });
   if (st) return html`${head}${st}`;
   const r = slot.data;
   const groups = r.groups || [];
@@ -256,8 +260,16 @@ function dupGroup(S, g, tab) {
 // ─── Photos & media ───────────────────────────────────────────────
 export function media(S) {
   const slot = S.data.media;
-  const head = pageHead({ eyebrow: 'Photos & media', title: 'Photos, videos and audio', sub: 'Pictures, Movies and Downloads. Photo libraries are measured, never opened or modified.', actions: reloadBtn('media') });
-  const st = loadState(slot, { what: 'your media folders', onRetry: 'reload' });
+  const head = pageHead({
+    eyebrow: 'Photos & media', title: 'Photos, videos and audio',
+    sub: S.mediaRoot
+      ? html`<span class="mono">${placeLabel(S.mediaRoot, S)}</span> · photo libraries are measured, never opened or modified.`
+      : 'Pictures, Movies and Downloads. Photo libraries are measured, never opened or modified.',
+    actions: html`${S.mediaRoot ? html`<button class="btn btn--ghost" data-action="media-default">Personal folders</button>` : ''}
+      <button class="btn btn--secondary" data-action="media-pick">${raw(icon('folder', 'icon icon--sm'))} Choose…</button>
+      ${reloadBtn('media')}`,
+  });
+  const st = loadState(slot, { what: 'your media folders' });
   if (st) return html`${head}${st}`;
   const r = slot.data;
   const t = r.totals;
@@ -293,7 +305,7 @@ export function media(S) {
 export function apps(S) {
   const slot = S.data.apps;
   const head = pageHead({ eyebrow: 'Applications', title: 'Installed apps', sub: 'App size plus the data each app keeps in your Library: support files, caches, logs and containers.', actions: reloadBtn('apps') });
-  const st = loadState(slot, { what: 'installed apps', onRetry: 'reload' });
+  const st = loadState(slot, { what: 'installed apps' });
   if (st) return html`${head}${st}`;
   const list = [...slot.data.applications].sort((a, b) => b.total_bytes - a.total_bytes);
   const total = list.reduce((a, x) => a + x.total_bytes, 0);
@@ -362,7 +374,7 @@ export function appDetail(S) {
 export function whatsapp(S) {
   const slot = S.data.whatsapp;
   const head = pageHead({ eyebrow: 'WhatsApp', title: 'WhatsApp storage', sub: 'Chats, media and backups are protected: measured, never deleted. Only caches can be cleaned, through Smart Scan.', actions: reloadBtn('whatsapp') });
-  const st = loadState(slot, { what: 'WhatsApp data', onRetry: 'reload' });
+  const st = loadState(slot, { what: 'WhatsApp data' });
   if (st) return html`${head}${st}`;
   const r = slot.data;
   if (!r.items.length && !r.roots_skipped_permission.length) return html`${head}<div class="card empty"><div class="empty__title">WhatsApp data not found</div><div>WhatsApp Desktop doesn’t seem to be installed for this user.</div></div>`;
@@ -378,7 +390,7 @@ export function whatsapp(S) {
 export function messaging(S) {
   const slot = S.data.messaging;
   const head = pageHead({ eyebrow: 'Messaging', title: 'Messaging apps', sub: 'Telegram, Slack, Discord, Teams and Zoom. Message history is always protected.', actions: reloadBtn('messaging') });
-  const st = loadState(slot, { what: 'messaging apps', onRetry: 'reload' });
+  const st = loadState(slot, { what: 'messaging apps' });
   if (st) return html`${head}${st}`;
   const found = slot.data.apps.filter((a) => a.installed || a.items.length);
   if (!found.length) return html`${head}<div class="card empty"><div class="empty__title">No messaging apps found</div><div>None of the supported apps keep data for this user.</div></div>`;
@@ -394,7 +406,7 @@ export function messaging(S) {
 export function browsers(S) {
   const slot = S.data.browsers;
   const head = pageHead({ eyebrow: 'Browsers', title: 'Browser data', sub: 'Passwords, cookies, history and bookmarks are protected. Caches are safe to clean through Smart Scan.', actions: reloadBtn('browsers') });
-  const st = loadState(slot, { what: 'browser profiles', onRetry: 'reload' });
+  const st = loadState(slot, { what: 'browser profiles' });
   if (st) return html`${head}${st}`;
   const found = slot.data.browsers.filter((b) => b.installed || b.profiles.length);
   if (!found.length) return html`${head}<div class="card empty"><div class="empty__title">No browser data found</div></div>`;

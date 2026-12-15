@@ -40,6 +40,7 @@ export const api = {
   volume: () => invoke('volume_stats'),
   scan: (req) => invoke('scan', { req }),
   cancelScan: () => invoke('cancel_scan'),
+  cancelTask: (task) => invoke('cancel_task', { task }),
   cleanup: (req) => invoke('cleanup', { req }),
   preflight: (req) => invoke('cleanup_preflight', { req }),
   // Phase 12: MacBot progress + activity log (SQLite, written by the backend)
@@ -56,9 +57,9 @@ export const api = {
   whatsapp: () => invoke('whatsapp_report'),
   messaging: () => invoke('messaging_report'),
   browsers: () => invoke('browser_data_report'),
-  media: () => invoke('media_report'),
-  duplicates: (minSizeBytes) => invoke('duplicate_report', { minSizeBytes }),
-  nearDuplicates: (threshold) => invoke('near_duplicate_report', { threshold }),
+  media: (root) => invoke('media_report', { root: root || null }),
+  duplicates: (minSizeBytes, root) => invoke('duplicate_report', { minSizeBytes, root: root || null }),
+  nearDuplicates: (threshold, root) => invoke('near_duplicate_report', { threshold, root: root || null }),
   storage: (root, maxDepth, topChildren) => invoke('storage_explorer', { root, maxDepth, topChildren }),
   largeFilePresets: () => invoke('large_file_presets'),
 };
