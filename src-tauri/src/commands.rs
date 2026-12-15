@@ -262,6 +262,50 @@ fn open_trash_platform() -> std::io::Result<()> {
     Ok(())
 }
 
+// ─── Phase 3: Permission manager ──────────────────────────────────
+
+#[tauri::command]
+pub async fn permission_report() -> crate::platform::permissions::PermissionReport {
+    crate::platform::permissions::probe_all()
+}
+
+/// Opens an OS deep-link URL (x-apple.systempreferences: on macOS,
+/// ms-settings: on Windows). Returns Err if the id is unknown or has no
+/// deep link on this platform.
+#[tauri::command]
+pub async fn permission_open_settings(id: String) -> Result<(), String> {
+    let report = crate::platform::permissions::probe_all();
+    let perm = report
+        .permissions
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| format!("Unknown permission id: {}", id))?;
+    let link = perm
+        .deep_link
+        .as_ref()
+        .ok_or_else(|| format!("No deep-link available for '{}' on this platform.", id))?;
+    open_url(link).map_err(|e| format!("Could not open settings: {}", e))
+}
+
+#[cfg(target_os = "macos")]
+fn open_url(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("open").arg(url).spawn().map(|_| ())
+}
+#[cfg(target_os = "windows")]
+fn open_url(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn()
+        .map(|_| ())
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn open_url(_url: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "deep-link open not supported on this platform",
+    ))
+}
+
 #[tauri::command]
 pub async fn app_meta() -> HashMap<String, String> {
     let mut m = HashMap::new();

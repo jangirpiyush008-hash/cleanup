@@ -1,5 +1,7 @@
 // Cross-platform helpers for filesystem and process introspection.
 
+pub mod permissions;
+
 use crate::models::VolumeStats;
 use std::path::PathBuf;
 use sysinfo::{ProcessesToUpdate, System};

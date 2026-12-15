@@ -27,6 +27,7 @@ const state = {
   volume: { total: 0, free: 0, used: 0 },
   meta: null,
   dryRun: false,
+  permissions: null,     // Phase 3: last fetched PermissionReport
 };
 
 // Phase 2: live progress events from the Rust scan command.
@@ -991,6 +992,19 @@ function wireHandlers() {
 }
 
 async function onAction(action) {
+  // Phase 3: composite action "open-permission-settings:<id>" handled
+  // ahead of the switch. Stop-gap until the Phase 11 frontend rewrite
+  // introduces structured actions with payloads.
+  if (typeof action === 'string' && action.startsWith('open-permission-settings:')) {
+    const permId = action.slice('open-permission-settings:'.length);
+    try {
+      await invoke('permission_open_settings', { id: permId });
+    } catch (e) {
+      alert('Could not open settings: ' + e);
+    }
+    return render();
+  }
+
   switch (action) {
     case 'onboard':
       try { localStorage.setItem(KEY_ONBOARDED, '1'); } catch {}
@@ -1053,6 +1067,19 @@ async function onAction(action) {
       try { await invoke('cancel_scan'); } catch { /* best-effort */ }
       state.scanProgress = 'Cancelling…';
       return render();
+
+    case 'check-permissions':
+      // Phase 3: fetch the OS permission report and cache it on state.
+      // The full permission UI lands in Phase 11; this action makes the
+      // data available to any component that wants to render it.
+      try {
+        state.permissions = await invoke('permission_report');
+      } catch (e) {
+        console.error('permission_report failed', e);
+        state.permissions = null;
+      }
+      return render();
+
 
     case 'back-home':
     case 'home':

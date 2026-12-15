@@ -172,6 +172,31 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 3 (2026-12-15) — Phase 3 ✅ Permission manager
+
+**Shipped:**
+- 🟢 **macOS FDA probe** — reads a known-FDA-gated file (`~/Library/Safari/History.db`, falling back to Mail/Messages/MobileSync) and interprets `PermissionDenied` as `Denied`, successful open as `Granted`, every candidate missing as `Unknown`. Never claims Denied when we can't actually tell — satisfies the spec's "do not interpret errors as empty" principle.
+- 🟢 **No TCC manipulation** — the module never reads/writes `~/Library/Application Support/com.apple.TCC/TCC.db`, never shells `tccutil`, never requests admin. Verified by inspection of `permissions.rs`.
+- 🟢 **Deep-links** — exposes `x-apple.systempreferences:` URLs for Full Disk Access and Removable Volumes panes; `permission_open_settings` command opens them via `open` (macOS) / `cmd /C start` (Windows). User does the actual granting in the native UI.
+- 🟢 **Honest relaunch requirement** — macOS FDA grant doesn't take effect until the app restarts. `Permission.requires_relaunch = true` surfaces this to the UI.
+- 🟢 **Windows elevation query** — `GetTokenInformation(TokenElevation)` via `windows` crate. Reports current status honestly; recommends NOT running elevated, defers per-operation elevation to Phase 10.
+- 🟢 **Live probe verified on real Mac** — ran `cargo run --example probe_live` against this machine; FDA correctly reports "Not granted" for the unsigned dev binary (expected — dev build isn't on the FDA whitelist).
+
+**New / modified files:**
+- `src-tauri/src/platform/permissions.rs` **(new, 275 LOC)** — `PermissionStatus`, `Permission`, `PermissionReport`, `probe_all`, platform-specific `probe_macos` / `probe_windows`, 4 unit tests
+- `src-tauri/src/platform/mod.rs` — `pub mod permissions`
+- `src-tauri/src/commands.rs` — `permission_report`, `permission_open_settings` commands + cross-platform `open_url`
+- `src-tauri/src/lib.rs` — registered both commands in the invoke handler
+- `src/main.js` — `state.permissions` field, `check-permissions` action, composite action `open-permission-settings:<id>` handled ahead of the switch
+- `src-tauri/examples/probe_live.rs` **(new)** — tiny CLI to run the probe against the host machine; used in-session to prove the FDA probe works end-to-end
+
+**Tests:** 31/31 passing (27 baseline + 4 new permission tests). Clean compile in 7 s on the delta.
+
+**What this unlocks for later phases:**
+- Scanners can now decide "run only if `probe_all()` says FDA is Granted" to avoid silent empty-result scans (Phase 4+ can opt into this).
+- The Phase 11 UI redesign has real `PermissionReport` data to render a proper permission center.
+- Phase 10 (deletion safety hardening) can refuse cleanup of FDA-gated paths when FDA is Denied, with a clear "enable FDA first" message.
+
 ### Session 2 (2026-12-15) — Phase 2 ✅ Filesystem discovery & coverage engine
 
 **Shipped:**

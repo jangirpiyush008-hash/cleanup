@@ -23,6 +23,8 @@ pub fn run() {
             commands::cleanup,
             commands::open_trash,
             commands::app_meta,
+            commands::permission_report,
+            commands::permission_open_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");
