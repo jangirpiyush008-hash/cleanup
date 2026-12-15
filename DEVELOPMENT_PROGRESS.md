@@ -172,6 +172,39 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 5 (2026-12-15) — Phase 5a ✅ WhatsApp analyzer
+
+**Shipped (macOS):**
+- 🟢 **Deep per-category breakdown** replaces the single opaque "WhatsApp protected" blob. The existing `WhatsAppProtectedScanner` is kept intact per spec — `whatsapp_analyzer.rs` is a parallel read-only module giving a structured view.
+- 🟢 **3 known WhatsApp data roots probed independently:**
+  - A: `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` (chats + media + caches)
+  - B: `~/Library/Containers/net.whatsapp.WhatsApp` (app sandbox state + caches + logs)
+  - C: `~/Library/Mobile Documents/57T9237FN3~net~whatsapp~WhatsApp` (iCloud backup archives)
+- 🟢 **Honest classification per sub-area:**
+  - PROTECTED: `ChatStorage.sqlite` + `-wal`/`-shm`, `ChatSearchv*.sqlite`, `Contacts.sqlite`, local Backups folder, iCloud backup archives, catch-all app-state inside the Container
+  - REVIEW: `Message/Media/*` (user photos/videos/docs), `Message/Animated/*` (stickers/GIFs)
+  - SAFE: `Message/Thumbnails/*` (regenerable), shared `Caches/` + `tmp/`, Container `Caches/` + `Logs/`
+- 🟢 **Honest root reporting** — `roots_found` vs. `roots_skipped_permission`. If FDA isn't granted, the Group Containers root ends up in skipped, not silently classified as "0 bytes". Satisfies spec's "do not interpret errors as empty directories" rule.
+- 🟢 **Running-state propagation** — `is_running` flag on the report. The Phase 11 UI can use this to grey out the Clean button when WhatsApp is open.
+- 🟢 **Read-only, no DB inspection** — never opens SQLite, never touches encryption keys, never reads message content. Only `stat`s the filesystem and classifies by filename + location. Spec requirement.
+- 🟢 **Three regression-guard tests**: totals sum consistently; items with category `database` or `backup` can never be Safe; `roots_found` and `roots_skipped_permission` are mutually exclusive.
+- 🟢 **Verified live on your Mac**: WhatsApp **running = true**; 2/3 roots accessible without FDA; **29.4 GB iCloud backup archive discovered** and correctly tagged Protected. The Group Containers root was honestly reported as `skipped_permission` instead of silently missing — exactly what the spec requires.
+
+**New / modified files:**
+- `src-tauri/src/models.rs` — `WhatsAppClass`, `WhatsAppItem`, `WhatsAppReport`, `WhatsAppTotals`
+- `src-tauri/src/scanners/whatsapp_analyzer.rs` **(new, 390 LOC)** — 3 root analyzers, 4 unit tests
+- `src-tauri/src/scanners/mod.rs` — `pub mod whatsapp_analyzer`
+- `src-tauri/src/commands.rs` — `whatsapp_report` Tauri command
+- `src-tauri/src/lib.rs` — registered command
+- `src-tauri/examples/probe_whatsapp.rs` **(new)** — live-probe utility
+
+**Tests:** 39/39 passing (35 baseline + 4 new WhatsApp). Clean compile in 11 s.
+
+**Deferrals:**
+- **Messaging app profiles** (Telegram, Discord, Slack, Teams, Zoom) → Phase 5b next session. Reusable `MessagingProfile` trait with per-app instances.
+- **Media browser** (per-file listing with preview, filter by largest/oldest/duplicate) → lands with Phase 7 (photo/media intelligence) and Phase 11 (UI).
+- **Per-chat breakdown** (which conversation uses most storage) → requires opening ChatStorage.sqlite read-only. Deliberately out of scope for Phase 5a — spec says never inspect message content. A future enhancement could compute per-`chat_id` sizes from the `Media/` subdirectory names (which encode chat IDs) without opening the DB.
+
 ### Session 4 (2026-12-15) — Phase 4a ✅ Application inventory (macOS)
 
 **Shipped (macOS):**

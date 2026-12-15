@@ -283,6 +283,30 @@ pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
     .map_err(|e| format!("app_inventory task failed: {}", e))
 }
 
+// ─── Phase 5a: WhatsApp analyzer ──────────────────────────────────
+
+/// Returns a per-sub-area breakdown of WhatsApp storage. Read-only —
+/// classification only. The existing WhatsAppProtectedScanner still runs
+/// as part of the main scan and blocks deletion at the ProtectedPaths
+/// layer; this command gives the Application Intelligence screen a
+/// detailed view so users can see where their WhatsApp GBs actually live.
+#[tauri::command]
+pub async fn whatsapp_report() -> Result<crate::models::WhatsAppReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::whatsapp_analyzer::build(&ctx)
+    })
+    .await
+    .map_err(|e| format!("whatsapp_report task failed: {}", e))
+}
+
 // ─── Phase 3: Permission manager ──────────────────────────────────
 
 #[tauri::command]

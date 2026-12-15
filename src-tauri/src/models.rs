@@ -236,6 +236,70 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 5: WhatsApp analyzer ───────────────────────────────────
+
+/// Per-category classification for a WhatsApp sub-area.
+///
+/// Mirrors the spec's three-tier model but with explanations tuned to
+/// WhatsApp: chat DBs are protected because deletion = lost history;
+/// media is review because it's user content; verified disposable caches
+/// are safe.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WhatsAppClass {
+    /// Chat databases, encryption keys, account data, iCloud backups.
+    /// Never deletable from Mac Cleaner.
+    Protected,
+    /// Photos, videos, voice notes, documents. User content — surface for
+    /// review but never auto-select.
+    Review,
+    /// Thumbnails, transient caches. Only after a strict allow-list check.
+    Safe,
+}
+
+/// One sub-area of the WhatsApp footprint (e.g. "Media/Photos",
+/// "ChatStorage.sqlite", "Thumbnails"). Multiple items roll up into the
+/// WhatsAppReport.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatsAppItem {
+    pub category: String,            // e.g. "database", "photos", "voice-notes"
+    pub label: String,               // user-facing label
+    pub path: String,                // canonical path
+    pub size_bytes: u64,
+    pub file_count: u64,             // 1 for a single file, N for a directory
+    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
+    pub class: WhatsAppClass,
+    pub reason: String,              // why this class
+    pub readable: bool,              // did we actually read it, or only stat
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatsAppReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    /// True if WhatsApp.app is currently running — cleanup must refuse
+    /// while it is.
+    pub is_running: bool,
+    /// Every WhatsApp root we actually found. A fresh install may only
+    /// have the Container; an active user will have Group Containers and
+    /// possibly Mobile Documents too.
+    pub roots_found: Vec<String>,
+    /// Roots we expected but couldn't read. Honours the "do not interpret
+    /// errors as empty" rule — if FDA isn't granted, this is where the
+    /// Group Containers path shows up.
+    pub roots_skipped_permission: Vec<String>,
+    pub items: Vec<WhatsAppItem>,
+    pub totals_by_class: WhatsAppTotals,
+    pub coverage: CoverageReport,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WhatsAppTotals {
+    pub protected_bytes: u64,
+    pub review_bytes: u64,
+    pub safe_bytes: u64,
+    pub total_bytes: u64,
+}
+
 // ─── Phase 4: Application inventory ───────────────────────────────
 
 /// Per-app storage breakdown. Each field is bytes under a single, known
