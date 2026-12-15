@@ -31,6 +31,7 @@ pub fn run() {
             commands::browser_data_report,
             commands::media_report,
             commands::duplicate_report,
+            commands::near_duplicate_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

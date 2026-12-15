@@ -236,6 +236,75 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 8b: Perceptual near-duplicate images ───────────────────
+
+/// One image in a near-duplicate group.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NearDuplicateImage {
+    pub path: String,
+    pub root_label: String,
+    pub size_bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    /// "JPEG" | "PNG" | "GIF" | "TIFF" | "BMP"
+    pub format: String,
+    /// 64-bit difference hash, hex.
+    pub dhash: String,
+    /// Hamming distance (0–64) to the group's suggested-keep image.
+    pub distance_to_keep: u32,
+    pub class: DuplicateClass,
+    pub reason: String,
+}
+
+/// Visually similar images. NEVER an exact-duplicate claim: content may
+/// differ (re-encode, resize, edit). Recommendation only — nothing in a
+/// near-duplicate group is ever auto-selectable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NearDuplicateGroup {
+    pub files: Vec<NearDuplicateImage>,
+    /// Largest pairwise Hamming distance inside the group.
+    pub max_distance: u32,
+    /// Highest-resolution image (ties → larger file, then path).
+    pub suggested_keep: usize,
+    pub suggestion_reason: String,
+    /// Always true. Present so the UI can't mistake this for an exact group.
+    pub recommendation_only: bool,
+    /// Sum of sizes of every image except the suggested keep. An upper
+    /// bound on what reviewing the group could free.
+    pub potential_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NearDuplicateStats {
+    /// Image files with a supported or unsupported image extension, ≥ min size.
+    pub images_found: u64,
+    pub decoded: u64,
+    /// HEIC / HEIF / WebP / AVIF / RAW — no pure-Rust decoder bundled yet.
+    pub unsupported_format: u64,
+    pub decode_failed: u64,
+    pub skipped_too_large: u64,
+    pub skipped_cloud_placeholders: u64,
+    /// Near-uniform images (blank, solid colour) whose hash carries no signal.
+    pub skipped_low_detail: u64,
+    pub hard_links_collapsed: u64,
+    pub groups: u64,
+    pub images_in_groups: u64,
+    pub potential_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NearDuplicateReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    /// Max Hamming distance (of 64) for two images to be linked.
+    pub threshold: u32,
+    pub roots: Vec<DuplicateRootReport>,
+    pub groups: Vec<NearDuplicateGroup>,
+    pub groups_truncated: bool,
+    pub stats: NearDuplicateStats,
+    pub coverage: CoverageReport,
+}
+
 // ─── Phase 8a: Exact duplicate engine ─────────────────────────────
 
 /// Same three-tier semantics as every other domain. Phase 8a never makes a

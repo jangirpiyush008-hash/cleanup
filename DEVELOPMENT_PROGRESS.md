@@ -172,6 +172,40 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 10 (2026-12-16) — Phase 8b ✅ Perceptual near-duplicate images
+
+**Shipped:**
+- 🟢 **`near_duplicates.rs`** — 64-bit dHash (decode → grey → area-average to 9×8 → horizontal gradient bits). Two images link when Hamming distance ≤ threshold (default 8/64, command arg clamped to 16) **and** aspect ratios agree within 10 %. Groups = connected components (union-find). Rayon-parallel decode; pairwise compare is O(n²) popcount (~0.2 s per 20k images).
+- 🟢 **Recommendation-only, never exact**: every image `Protected`, every group `recommendation_only: true`, no `ScanItem`s, not in `all_scanners()`. Exact-copy claims come only from `duplicates.rs` (SHA-256) — regression test proves a re-encoded pair is grouped here and **not** by the exact engine.
+- 🟢 **Keep suggestion** = highest resolution (ties → larger file, then path), labelled "Suggestion only". Per-image `distance_to_keep`, per-group `max_distance` (exposes union-find chaining), `potential_bytes` = everything except the keep.
+- 🟢 **Honest coverage**: `images_found`, `decoded`, `unsupported_format` (HEIC/HEIF/WebP/AVIF/RAW), `decode_failed`, `skipped_too_large` (> 100 MB), `skipped_cloud_placeholders`, `skipped_low_detail` (hash popcount ≤ 2 or ≥ 62 — blank/solid images would otherwise chain unrelated pictures), `hard_links_collapsed`.
+- 🟢 **Bounded decoding** — `image::Limits`: 20 000 px max side, 512 MB max alloc; pure-Rust decoders only.
+- 🟢 Same walker guarantees as 8a: libraries/.app/node_modules/.git/.Trash never entered, symlinks not followed, placeholders never opened. Roots: Pictures, Downloads, Desktop, Documents; min size 32 KB.
+- 🟢 **`near_duplicate_report(threshold?)` Tauri command** + `examples/probe_near_duplicates.rs`.
+- **New dep**: `image = "0.25"`, `default-features = false`, features `jpeg png gif tiff bmp`, **locked at 0.25.5** (MSRV 1.70; 0.25.10 needs 1.88). Measured release-binary cost ≈ **+0.76 MB** (standalone LTO/strip build: 1.06 MB vs 0.30 MB) — under the 2 MB ask-first threshold. +10 transitive crates (zune-jpeg, jpeg-decoder, gif, tiff, weezl, …).
+- `img_hash` **not** used: last release 2021, pins `image 0.23` (would add a second image stack). dHash is ~20 LOC in-tree.
+
+**Deferred 🟡:**
+- **HEIC/HEIF (the default iPhone format) is not analysed yet** — no pure-Rust decoder. Counted as `unsupported_format`. Options for later: macOS ImageIO via `objc2` (no new decoder, native), or `libheif` (C dep — ask first). WebP dropped too: every `image-webp ≥ 0.2.1` needs Rust 1.80.1 (Tauri already needs 1.77.2); revisit when MSRV is bumped.
+- **Dev-Mac live probe not run** (Linux session). `cargo run --release --example probe_near_duplicates`.
+- EXIF orientation not applied — a rotated copy of the same photo won't match (dHash isn't rotation-invariant). Conservative: misses, never false-matches.
+- Persistent hash cache (SQLite, Phase 11/12) — every run re-decodes.
+- **Pre-existing MSRV drift**: `Cargo.toml` says `rust-version = "1.75"` but locked `tauri 2.11.5` already requires 1.77.2. Not changed here; decide at release (Phase 15).
+
+**New / modified files:**
+- `src-tauri/Cargo.toml` / `Cargo.lock` — `image 0.25.5` (5 decoders)
+- `src-tauri/src/models.rs` — `NearDuplicateImage`, `NearDuplicateGroup`, `NearDuplicateStats`, `NearDuplicateReport` (new `Phase 8b` section)
+- `src-tauri/src/scanners/near_duplicates.rs` **(new)** — engine + 6 unit tests
+- `src-tauri/src/scanners/photo_library.rs` — `classify_extension` → `pub(crate)` (no behaviour change)
+- `src-tauri/src/scanners/mod.rs`, `commands.rs`, `lib.rs` — module + command
+- `src-tauri/examples/probe_near_duplicates.rs` **(new)**
+
+**Tests:** +6 new, all passing — re-encoded + resized copies grouped (keep = highest-res, unrelated image excluded); **near-duplicate never flagged as exact** (exact engine returns no group for the same pair); different images not grouped; unsupported/corrupt/blank counted, blank images don't group; placeholders + hard links + library packages skipped; dHash stable and resize-invariant.
+- Measured margins on the test fixtures: re-encode / resize = 0 bits, different scene = 26, unrelated = 52 (threshold 8).
+- **Expected on macOS: 74/74** (68 + 6). Not run on a Mac.
+- **Linux: 53/55** — same 2 pre-existing macOS-only registry failures.
+- Synthetic smoke run: original 3000×2000 JPEG + WhatsApp-style 1500×1000 re-save + blurred PNG edit + burst shot → one group (max distance 2), keep = original; unrelated fractal not grouped; HEIC counted unsupported.
+
 ### Session 9 (2026-12-16) — Phase 8a ✅ Exact duplicate engine
 
 **Shipped:**

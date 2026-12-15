@@ -19,6 +19,7 @@ pub mod messaging_apps;
 pub mod browser_data;
 pub mod photo_library;
 pub mod duplicates;
+pub mod near_duplicates;
 pub mod npm_cache;
 pub mod browser_cache;
 pub mod temp_files;

@@ -313,6 +313,28 @@ pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, S
 }
 
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
+/// Phase 8b: perceptual near-duplicate images (dHash). Recommendation
+/// only — every image Protected, never auto-selectable. `threshold` is the
+/// max Hamming distance of 64 bits (default 8, clamped to 16).
+#[tauri::command]
+pub async fn near_duplicate_report(
+    threshold: Option<u32>,
+) -> Result<crate::models::NearDuplicateReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::near_duplicates::build(&ctx, threshold)
+    })
+    .await
+    .map_err(|e| format!("near_duplicate_report task failed: {}", e))
+}
+
 /// Phase 8a: exact-duplicate report over the personal folders. Read-only;
 /// every copy is Protected; the keep-suggestion is a recommendation only.
 /// `min_size_bytes` defaults to 1 MB.

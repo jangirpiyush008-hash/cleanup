@@ -135,8 +135,8 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 6b | Per-cookie expired/active analysis | 🟡 **deferred** | | Needs `rusqlite` + `.binarycookies` parser. Until then cookies stay Protected. |
 | 7 | Photos + media intelligence | ✅ | Phase 7 commit | `media_report` + `probe_photos`; dev-Mac probe still to run (built in Linux cloud session) |
 | 8a | Exact duplicate engine (5-stage, SHA-256, hard links) | ✅ | Phase 8a commit | `duplicate_report` + `probe_duplicates`; dev-Mac probe still to run |
-| 8b | Perceptual near-duplicates | ⏳ **START HERE** | | `image` + `img_hash`; recommendation-only; see §6.2 |
-| 9 | Storage explorer + treemap + large files | ⏳ | | See §6.3 |
+| 8b | Perceptual near-duplicates (dHash) | ✅ | Phase 8b commit | `near_duplicate_report`; HEIC/WebP not decoded yet (counted unsupported); dev-Mac probe still to run |
+| 9 | Storage explorer + treemap + large files | ⏳ **START HERE** | | See §6.3 |
 | 10 | Deletion safety hardening | ⏳ | | See §6.4 — scan-session IDs are already partial |
 | 11 | **UI redesign + robot companion** 🔴 | ⏳ | | 🔴 multi-session; see §6.5. Everything before this is backend-only |
 | 12 | Gamification (SQLite persistence) | ⏳ | | See §6.6 |

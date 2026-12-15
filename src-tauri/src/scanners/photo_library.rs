@@ -68,7 +68,7 @@ pub fn default_roots() -> Vec<MediaRoot> {
 // ─── Classification tables ────────────────────────────────────────
 
 /// Extension (lower-case) → (kind, canonical format label).
-fn classify_extension(ext: &str) -> Option<(MediaKind, &'static str)> {
+pub(crate) fn classify_extension(ext: &str) -> Option<(MediaKind, &'static str)> {
     use MediaKind::*;
     let r = match ext {
         "jpg" | "jpeg" | "jpe" => (Photo, "JPEG"),
