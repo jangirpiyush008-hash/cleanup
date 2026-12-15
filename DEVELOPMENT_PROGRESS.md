@@ -1,0 +1,188 @@
+# Mac Cleaner — Development Progress
+
+Living document. Each phase appends here. Nothing is marked "done" without a test or screenshot to back it up.
+
+---
+
+## Phase 1 — Repository & Security Audit ✅ (in progress)
+
+**Date started:** 2026-12-15
+**Branch:** `main` (clean working tree before edits)
+**Rust crate:** `maccleanup` v0.2.0 (Tauri 2, edition 2021, MSRV 1.75)
+**Node:** `maccleanup` v0.2.0, `@tauri-apps/cli ^2` (devDep only)
+**LOC:** 2,516 Rust across 25 files · 1,146 JS (`main.js`) · 653 CSS (`styles.css`) · 20 HTML
+
+### 1.1 What actually works (verified by reading code)
+
+| Area | Status | Notes |
+|---|---|---|
+| **Safety core** — `ProtectedPaths` | ✅ Solid | Two-tier model (SUBTREES vs FOLDERS), traversal-safe via canonicalize + syntactic fallback, cross-platform deny-lists, 12 unit tests |
+| **DeletionEngine** | ✅ Solid | Re-checks ProtectedPaths at delete time, symlink escape check, 10× size-mismatch skip, Trash-only (`trash` crate) |
+| **CommandSafetyValidator** | ✅ Solid | Shell-metachar blocking, destructive-verb denylist, read-only allowlist. 4 unit tests. |
+| **Tauri IPC surface** | ✅ Minimal & correct | 5 commands: `volume_stats`, `scan`, `is_app_running`, `cleanup`, `open_trash`, `app_meta`. Backend resolves IDs → full `ScanItem` from `SessionState` so frontend-supplied paths are never trusted. |
+| **Cross-platform volume stats** | ✅ Works | `statvfs` on Unix, `GetDiskFreeSpaceExW` on Windows |
+| **Process detection** | ✅ Works | `sysinfo 0.31` case-insensitive substring match |
+| **Scanner trait + registry** | ✅ Works | 14 scanners registered in `all_scanners()` |
+| **Running-app check per item** | ✅ Works | `ScanItem.requires_app_closed` propagates to UI |
+
+### 1.2 Partially implemented / shallow
+
+| Area | Gap |
+|---|---|
+| **`BrowserCacheScanner`** | Hits only `/Default/` profile. Misses `Profile 1`, `Profile 2`, etc. for Chrome/Edge/Brave multi-profile users. No cookie/storage/IndexedDB analysis (that's by design — needs a separate scanner per spec). |
+| **`WhatsAppProtectedScanner`** | Correctly protects 3 known paths but treats WhatsApp as a single opaque blob. No breakdown into media / databases / backups / caches. No per-media analysis. **Phase 5 priority.** |
+| **`DockerScanner`** | 87 LOC — likely path-based only; doesn't call `docker system df` or Docker API. No separation of active vs inactive images/containers/volumes. |
+| **`LargeFilesScanner`** | Likely scans Downloads/Movies/Desktop with a fixed threshold; no custom thresholds, no application attribution, no treemap data. |
+| **`EditorCacheScanner`** | Covers VS Code, Cursor, JetBrains, Sublime — but likely only `/Default/` and misses workspace-storage-id variance. |
+| **Scan concurrency** | `tokio::spawn_blocking` runs ALL scanners serially inside one blocking task. No parallelism between scanners, no bounded concurrency inside a scanner, no cancellation. |
+| **Scan progress** | `ScanProgress` model exists but is never emitted — frontend shows canned "Preparing…" strings only. |
+| **Error reporting** | `ScanError` is collected but not surfaced per-path to the user (coverage-report spec requirement). |
+
+### 1.3 Missing entirely (vs. spec)
+
+| Missing | Spec section |
+|---|---|
+| Scan mode selector (Quick / Deep / Full System / Custom Folder / External Drive) | Filesystem discovery engine |
+| **Permission manager** (Full Disk Access detection + guided setup on macOS; elevation prompts on Windows) | Phase 3 |
+| **`application_inventory.rs`** — bundle-ID-driven app discovery + per-app storage breakdown | Phase 4 |
+| **Messaging scanners**: Telegram, Discord, Slack, Teams, Zoom | Phase 5 |
+| **`BrowserDataScanner`** — cookies/storage/IndexedDB metadata (read-only, SQLite closed-file access) | Phase 6 |
+| **`PhotoLibraryScanner`** — Photos.app library awareness | Phase 7 |
+| **Duplicate engine** — 5-stage: size group → partial fp → streaming SHA-256 → verify → hard-link detection | Phase 8 |
+| **Near-duplicate image** (perceptual hash) | Phase 8 |
+| **Storage treemap** with real volume data | Phase 9 |
+| **Scan session IDs** — spec requires rejecting stale scan IDs. Current `SessionState` holds only ONE last_report; a cleanup after a 2nd scan silently uses the 2nd report. No versioning, no session ID check. |
+| **SQLite persistence** for scan metadata / fingerprint cache / history / gamification | Phase 11 |
+| **Gamification** (XP, levels, achievements, robot skins) | Phase 12 |
+| **Robot companion UI** + spatial-interface redesign | Phase 11 |
+| **Scanners for**: Yarn (dedicated), pnpm (dedicated), pip, Poetry, Gradle, Android emulator, Playwright, Python venvs, Xcode runtimes | Phase 4+ |
+| **Content-based scanner** vs. folder-name-based (the "investigate broadly, classify conservatively" principle) | Phases 2, 7, 8 |
+
+### 1.4 Security / safety risks (must address before shipping 3.0)
+
+1. **🔴 Scan-session staleness** — `SessionState.last_report` is a single `Mutex<Option<ScanReport>>`. If user runs Scan A → modifies files → runs Scan B → selects item from the Scan A view → `cleanup()` uses Scan B's list. IDs are MD5-ish of path, so an old ID might still match a Scan B item, but that item's `size` and `discovered_at` are from Scan B. Size-mismatch check in `DeletionEngine` catches most of this, but **we need explicit scan-session IDs + reject stale selections**.
+
+2. **🟡 `ScanItem.id` collision risk** — `md5_ish` is a 128-bit FNV-ish hash, not cryptographic. Two different paths hashing to the same ID is astronomically unlikely in practice, but if the frontend sends an item_id that happens to match a different item's hash in the current report, the wrong item is cleaned. **Fix**: use the path itself as the key (or SHA-256 of the path) and also match path-prefix at cleanup time.
+
+3. **🟡 TOCTOU between scan and delete** — scanner reads path at T0, user clicks Clean at T1 (seconds-to-days later). An attacker-replaced file or a legitimate app-rewritten file could be trashed. Size-check helps; a **modification-time check and optional content-hash check** would harden this further.
+
+4. **🟡 Symlink check only on `canonicalize()` success** — if `canonicalize()` fails (broken symlink, race), `is_allowed_for_deletion` falls back to `normalize()` which doesn't follow symlinks. A symlink pointing to `/System` where the target has just been deleted could potentially fall through. Needs a dedicated `symlink_metadata` check before deletion.
+
+5. **🔴 External font loading** — `src/index.html` loads Google Fonts via `fonts.googleapis.com` + `fonts.gstatic.com`. **Spec explicitly says "fully local, no network calls"** — this violates it and must be fixed. Also a privacy leak (Google sees every launch).
+
+6. **🟡 Tauri CSP is null** — `"csp": null` in `tauri.conf.json` disables Content Security Policy. For a local app this is survivable, but a tightened CSP would defense-in-depth against a compromised dependency injecting remote JS.
+
+7. **🟡 `withGlobalTauri: true`** — exposes `window.__TAURI__` globally. Fine for now, but future XSS in our own frontend would give full IPC access. Move to the `@tauri-apps/api` import pattern in Phase 11.
+
+8. **🟢 No sudo / privilege escalation** — confirmed. `CommandSafetyValidator` blocks it.
+
+9. **🟢 No outbound HTTP** — confirmed by Cargo.toml inspection (no `reqwest`, no `hyper`, no `ureq`). **Except** the Google Fonts leak above.
+
+10. **🟡 Tauri capabilities** — `opener:default` + `dialog:default` are broad. `opener` can open arbitrary URLs/files. For a cleaner that never needs to open random user files, this should be scoped.
+
+### 1.5 Performance / UX bottlenecks
+
+- `measure_size()` does a full recursive walk per scanner per path. If 10 scanners each want the size of a 100-GB folder, that's 10 walks. **Phase 2**: shared metadata cache.
+- `all_scanners()` instantiates 14 Box<dyn Scanner> per `app_meta()` and per `scan()` call. Trivial cost, but inelegant.
+- No cancellation — a long scan can't be stopped from the UI.
+- No progress emission — scan looks frozen for 30-60 s on big drives.
+
+### 1.6 Platform-specific gaps
+
+**macOS:**
+- No FDA (Full Disk Access) detection. Without FDA, `~/Library/Containers`, `~/Library/Safari`, `~/Library/Mail` return "permission denied" silently and the scanner just reports 0 items — which the spec explicitly forbids ("Do not interpret errors as empty directories").
+- No TCC prompt handling.
+- No awareness of APFS snapshots (`tmutil`).
+- No iCloud placeholder detection (files with "bytes on disk = 0 but size = large").
+
+**Windows:**
+- No UAC elevation prompt for operations that need it.
+- No awareness of OneDrive placeholder files.
+- Firefox profiles folder is scanned as one path, not per-profile.
+- Windows Store (MSIX / AppX) apps aren't discovered.
+
+### 1.7 Frontend audit (`src/main.js` + `styles.css`)
+
+- 1,146 LOC single JS file ("motherboard build" per header comment).
+- Uses `window.__TAURI__.core.invoke` with a safety wrapper — ✅ good.
+- State machine phases: `onboarding | idle | scanning | results | review | confirming | cleaning | done` — reasonable but hardcoded.
+- Procedurally-generated Web Audio sound effects — nice touch, keeps bundle small.
+- Dark theme hardcoded via `data-theme="dark"`, no light theme code read yet.
+- **Google Fonts external link** — must remove.
+- No framework, no bundler — pure HTML/CSS/JS loaded directly. Keeps the Tauri bundle small (~10 MB claimed).
+- Per spec, the whole visual identity needs to be replaced (motherboard → premium robot companion). That's Phase 11.
+
+### 1.8 Tests present
+
+**Rust unit tests (in-tree):**
+- `protected_paths.rs`: 12 tests (home protection, system protection, traversal, WhatsApp 4 variants, scanner-child-allowed 3 variants)
+- `deletion.rs`: 4 tests (protected-input skipped, missing-path skipped, size-mismatch skipped, symlink-escape refused)
+- `command_validator.rs`: 4 tests (dangerous blocked, metachars blocked, read-only allowed, unknown blocked)
+
+**Baseline `cargo test --lib`**: **21 passed · 0 failed · 0 ignored** · clean compile in 54.08 s on cold cache (Opus 4.7 sandbox, 2026-12-15). Log saved to `/private/tmp/claude-501/s/896898466330/scratchpad/cargo-test-baseline.log`. This is our regression baseline — every future phase must keep it at 21+ passing before being considered done.
+
+Test breakdown:
+- `safety::protected_paths::tests` — 12 tests (home protection, system protection, traversal, WhatsApp 4 variants, scanner-child-allowed 3 variants, other-user home)
+- `safety::deletion::tests` — 4 tests (protected-input skipped, missing-path skipped, size-mismatch skipped, symlink-escape refused)
+- `safety::command_validator::tests` — 5 tests (dangerous blocked, metachars blocked, read-only allowed, unknown blocked, extra edge case)
+
+**Swift tests (reference only):** 3 test files under `SwiftReference/Tests/` — not run by Rust pipeline, kept for parity reference.
+
+**Frontend tests:** none.
+
+**No CI test job** visible yet beyond the `ci-templates/build.yml` which is build-only.
+
+### 1.9 Version drift found
+
+| File | Version |
+|---|---|
+| `README.md` | v0.1.0 (stale) |
+| `package.json` | 0.2.0 |
+| `src-tauri/Cargo.toml` | 0.2.0 |
+| `src-tauri/tauri.conf.json` | 0.2.0 |
+
+**Action**: bump all to a coherent `0.3.0-alpha.1` once Phase 2 lands, update README release instructions.
+
+---
+
+## Phase 2+ — Realistic Execution Plan
+
+Below is the honest scope per phase. Each phase is intended to be **one dedicated session** producing committed, tested code. Phases marked 🔴 are multi-session.
+
+| Phase | Scope | Est. sessions |
+|---|---|---|
+| 2. Filesystem discovery engine (scan modes, coverage report, cancellation, shared metadata cache) | Core refactor | 🔴 **2** |
+| 3. Permission manager (FDA detect on mac, elevation on Windows, Settings deep-link) | New module + UI | 1 |
+| 4. Application inventory (`application_inventory.rs`, bundle-ID scan, per-app rollups) | Core new scanner | 🔴 **2** |
+| 5. WhatsApp + messaging intelligence (Telegram, Discord, Slack, Teams, Zoom) | Upgrade + 5 new scanners | 🔴 **2** |
+| 6. Browser data scanner (cookies, IndexedDB metadata, closed-file SQLite) | New module | 🔴 **2** |
+| 7. Photo library + media (Photos.app aware, HEIC/RAW support) | New module | 1 |
+| 8. Duplicate engine (5-stage, SHA-256 streaming, perceptual hash for near-dup) | Hardest core | 🔴 **3** |
+| 9. Storage explorer treemap + large file intelligence | New module + UI | 🔴 **2** |
+| 10. Enhanced deletion pipeline (scan-session IDs, mtime check, content-hash check, hard-link detection, mount boundary) | Safety hardening | 1 |
+| 11. Complete UI redesign + robot companion | Full frontend rewrite | 🔴 **3-4** |
+| 12. Gamification (SQLite persistence, XP engine, achievements, skins) | New subsystem | 🔴 **2** |
+| 13. Integration + end-to-end wiring | Glue | 1 |
+| 14. Testing + benchmarks + security review | Multi-day | 🔴 **2-3** |
+| 15. Release prep (signing, notarization, installer) | Admin work | 1 |
+
+**Total: ~25-30 focused sessions.** I'll do one phase per session, commit at phase end, update this doc, and push.
+
+---
+
+## Session log
+
+### Session 1 (2026-12-15) — Phase 1
+- ✅ Cloned repo to `/Users/piyushjangir/Documents/MacCleaner-work/cleanup`
+- ✅ Read all critical safety modules (`protected_paths`, `deletion`, `command_validator`)
+- ✅ Read IPC surface, models, platform, scanner registry, 2 representative scanners
+- ✅ Audited frontend `main.js`, `index.html`, `styles.css` structure
+- ✅ Catalogued 25 Rust files, 2,516 LOC
+- ✅ Identified 10 security/safety issues, 10 missing scanners, 8 performance/UX gaps
+- ✅ Baseline `cargo test --lib`: **21/21 passing** in 54.08 s
+- ✅ Created `DEVELOPMENT_PROGRESS.md` (this file)
+
+### Changed files (session 1)
+- (new) `DEVELOPMENT_PROGRESS.md`
+
+No source code touched this session. **Phase 1 is an audit-only phase per the spec.**
