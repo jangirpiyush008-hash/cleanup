@@ -236,6 +236,63 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 5b: Messaging apps (shared types) ──────────────────────
+
+/// Reused by every messaging-app scanner (Phase 5b). Same semantics as
+/// `WhatsAppClass` — kept as a separate type so the WhatsApp report's
+/// stable shape doesn't change.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MessagingDataClass {
+    Protected,
+    Review,
+    Safe,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessagingAppItem {
+    pub category: String,
+    pub label: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
+    pub class: MessagingDataClass,
+    pub reason: String,
+}
+
+/// Per-app report. One `MessagingAppReport` per profile in the profile
+/// registry; the top-level `messaging_report` command returns `Vec<Self>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessagingAppReport {
+    /// Stable id — "telegram", "discord", "slack", "teams", "zoom".
+    pub app_id: String,
+    /// User-facing name — "Telegram", "Discord", etc.
+    pub app_name: String,
+    pub is_running: bool,
+    pub installed: bool,
+    pub roots_found: Vec<String>,
+    pub roots_skipped_permission: Vec<String>,
+    pub items: Vec<MessagingAppItem>,
+    pub totals: MessagingTotals,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MessagingTotals {
+    pub protected_bytes: u64,
+    pub review_bytes: u64,
+    pub safe_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessagingReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub apps: Vec<MessagingAppReport>,
+    pub coverage: CoverageReport,
+}
+
 // ─── Phase 5: WhatsApp analyzer ───────────────────────────────────
 
 /// Per-category classification for a WhatsApp sub-area.

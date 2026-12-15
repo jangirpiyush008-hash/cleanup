@@ -172,6 +172,39 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 6 (2026-12-16) — Phase 5b ✅ Messaging apps (Telegram/Discord/Slack/Teams/Zoom)
+
+**Shipped (macOS):**
+- 🟢 **Profile-driven analyzer** — one `build()` function iterates a registry of 5 `Profile` structs. Each profile declares its data roots + per-sub-path classifications. Adding a new messaging app = adding one `Profile` entry; no new code.
+- 🟢 **Shared `ELECTRON_STANDARD` rule-set** for the Chromium-engine caches that every Electron app ships (`Cache`, `Code Cache`, `GPUCache`, `blob_storage`, `Service Worker/CacheStorage`, `Crashpad`) plus the always-Protected session paths (`Local Storage`, `Session Storage`, `IndexedDB`, `Cookies`, `Preferences`). Reused by Discord, Slack. Teams & Zoom use custom tables because their layouts differ.
+- 🟢 **Both install channels covered** where apps ship two ways:
+  - Telegram: App Store (`ru.keepcoder.Telegram` Container) AND standalone desktop (`~/Library/Application Support/Telegram Desktop`)
+  - Slack: App Store (`com.tinyspeck.slackmacgap` Container) AND standalone download
+  - Teams: "Classic" (`~/Library/Application Support/Microsoft/Teams`) AND new Teams 2024 (`~/Library/Group Containers/UBF8T346G9.com.microsoft.teams`)
+- 🟢 **Minimal glob support** (`expand_glob`) handles `*` segments without pulling in the full `glob` crate. Needed for Telegram's `account-*/postbox/db` pattern. Prunes non-existent intermediate paths.
+- 🟢 **Honest root reporting** — same `roots_found` vs. `roots_skipped_permission` pattern as WhatsApp analyzer. New Teams Group Container needs FDA; honestly reported as skipped, not silently empty.
+- 🟢 **Installation + running state detection** — `installed` true iff at least one root was readable; `is_running` requires `installed` + process-name match.
+- 🟢 **Verified live on your Mac**: Teams correctly detected (142 MB total, 139 MB of it safe-to-clean JS/HTTP cache), Zoom detected (9 MB with custom virtual backgrounds surfaced as Review). Telegram/Discord/Slack correctly "not installed".
+
+**Classification rules (shared across all 5 apps):**
+- PROTECTED: databases, session storage, cookies, preferences, IndexedDB
+- REVIEW: downloaded media, recordings, custom virtual backgrounds (Zoom)
+- SAFE: Chromium caches (Cache / Code Cache / GPUCache / blob_storage / Service Worker caches), crash reports, Teams WebView2 cache, Zoom default backgrounds, Zoom auto-updater files, logs
+
+**New / modified files:**
+- `src-tauri/src/models.rs` — `MessagingDataClass`, `MessagingAppItem`, `MessagingAppReport`, `MessagingTotals`, `MessagingReport`
+- `src-tauri/src/scanners/messaging_apps.rs` **(new, 490 LOC)** — profile registry + 5 app profiles + minimal glob + 6 unit tests
+- `src-tauri/src/scanners/mod.rs` — `pub mod messaging_apps`
+- `src-tauri/src/commands.rs` — `messaging_report` Tauri command
+- `src-tauri/src/lib.rs` — registered command
+- `src-tauri/examples/probe_messaging.rs` **(new)** — per-app live printer
+
+**Tests:** 45/45 passing (39 baseline + 6 new: all profiles present, totals sum, database/session/preferences never Safe, found vs skipped disjoint, installed implies roots_found, glob expansion).
+
+**Deferrals:**
+- **Windows messaging app profiles** — Discord lives at `%APPDATA%\discord`, Slack at `%APPDATA%\Slack`, Teams at `%APPDATA%\Microsoft\Teams`, Telegram at `%APPDATA%\Telegram Desktop`, Zoom at `%APPDATA%\Zoom`. Same ELECTRON_STANDARD rules apply with a Windows path variant. Lands with Phase 4b when Windows side is done.
+- **Per-chat / per-workspace breakdown** inside Discord/Slack/Teams — same reasoning as Phase 5a's deferred per-chat WhatsApp breakdown: would require opening local databases, deliberately skipped.
+
 ### Session 5 (2026-12-15) — Phase 5a ✅ WhatsApp analyzer
 
 **Shipped (macOS):**

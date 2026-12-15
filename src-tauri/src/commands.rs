@@ -290,6 +290,24 @@ pub async fn app_inventory() -> Result<crate::models::AppInventory, String> {
 /// as part of the main scan and blocks deletion at the ProtectedPaths
 /// layer; this command gives the Application Intelligence screen a
 /// detailed view so users can see where their WhatsApp GBs actually live.
+/// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
+#[tauri::command]
+pub async fn messaging_report() -> Result<crate::models::MessagingReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::messaging_apps::build(&ctx)
+    })
+    .await
+    .map_err(|e| format!("messaging_report task failed: {}", e))
+}
+
 #[tauri::command]
 pub async fn whatsapp_report() -> Result<crate::models::WhatsAppReport, String> {
     tokio::task::spawn_blocking(move || {
