@@ -138,8 +138,8 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 8b | Perceptual near-duplicates (dHash) | ✅ | Phase 8b commit | `near_duplicate_report`; HEIC/WebP not decoded yet (counted unsupported); dev-Mac probe still to run |
 | 8c | HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO + EXIF orientation | ✅ | Phase 8c commit | No new crates; FFI type-checked for macOS but **not yet executed** — run `cargo test --lib heic` on the Mac. Also fixed Windows build (missing `windows` features since Phase 3) |
 | 9 | Storage explorer + treemap data + large files + custom roots | ✅ | Phase 9 commit | `storage_explorer`, `large_file_presets`; CustomFolder/ExternalDrive modes now actually scan; dev-Mac probe still to run |
-| 10 | Deletion safety hardening | ⏳ **START HERE** | | See §6.4 — scan-session IDs are already partial |
-| 11 | **UI redesign + robot companion** 🔴 | ⏳ | | 🔴 multi-session; see §6.5. Everything before this is backend-only |
+| 10 | Deletion safety hardening | ✅ | Phase 10 commit | Backend now enforces Protected; fingerprint re-verify (mount/inode/mtime/size/hash); SHA-256 ids. **UAC prompt NOT built — conflicts with "no privilege escalation"; awaiting user decision** |
+| 11 | **UI redesign + robot companion** 🔴 | ⏳ **START HERE** | | 🔴 multi-session; see §6.5. Everything before this is backend-only |
 | 12 | Gamification (SQLite persistence) | ⏳ | | See §6.6 |
 | 13 | Integration / end-to-end wiring | ⏳ | | After 11 lands |
 | 14 | Testing, benchmarking, security review | ⏳ | | |

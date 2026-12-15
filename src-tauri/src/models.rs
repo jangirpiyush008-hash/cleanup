@@ -80,6 +80,10 @@ pub struct ScanItem {
     /// cleaning this item. `None` if any running state is fine.
     pub requires_app_closed: Option<String>,
     pub discovered_at: chrono::DateTime<chrono::Utc>,
+    /// Phase 10: captured by the scan command after scanners run. Cleanup
+    /// refuses any item without one.
+    #[serde(default)]
+    pub fingerprint: Option<ScanFingerprint>,
 }
 
 impl ScanItem {
@@ -93,7 +97,8 @@ impl ScanItem {
         recovery: impl Into<String>,
         requires_app_closed: Option<String>,
     ) -> Self {
-        let id = format!("{:x}", md5_ish(&path));
+        // Phase 10: SHA-256 of the path (was a 128-bit FNV-style hash).
+        let id = crate::safety::fingerprint::path_id(&path);
         Self {
             id,
             path,
@@ -105,19 +110,26 @@ impl ScanItem {
             recovery: recovery.into(),
             requires_app_closed,
             discovered_at: chrono::Utc::now(),
+            fingerprint: None,
         }
     }
 }
 
-// Small deterministic non-cryptographic hash — good enough for stable IDs
-// without pulling in a crypto crate. Not used for anything security-sensitive.
-fn md5_ish(s: &str) -> u128 {
-    let mut h: u128 = 0xcbf29ce484222325;
-    for b in s.bytes() {
-        h = h.wrapping_mul(0x00000100000001B3);
-        h ^= b as u128;
-    }
-    h
+/// Phase 10: identity + content snapshot taken at scan time and re-checked
+/// immediately before an item is moved to Trash. Any drift → skipped.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScanFingerprint {
+    pub is_dir: bool,
+    /// Exact `st_size` for files (0 for directories).
+    pub size_bytes: u64,
+    /// Filesystem id (`st_dev`). None where std can't read it (Windows).
+    pub dev: Option<u64>,
+    /// Inode (`st_ino`). None where std can't read it (Windows).
+    pub ino: Option<u64>,
+    pub mtime_secs: Option<i64>,
+    pub mtime_nanos: Option<u32>,
+    /// Hex SHA-256 of the content, for regular files ≤ 1 MiB.
+    pub sha256: Option<String>,
 }
 
 /// Which family of locations a scan walks. The frontend picks one.

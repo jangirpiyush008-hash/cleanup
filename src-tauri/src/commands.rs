@@ -137,6 +137,18 @@ pub async fn scan(
         errors.extend(out.errors);
     }
 
+    // Phase 10: snapshot every item (identity, mtime, size, small-file
+    // hash) so cleanup can prove nothing changed since the user reviewed it.
+    let items = tokio::task::spawn_blocking(move || {
+        use rayon::prelude::*;
+        items.par_iter_mut().for_each(|i| {
+            i.fingerprint = crate::safety::fingerprint::capture(std::path::Path::new(&i.path));
+        });
+        items
+    })
+    .await
+    .map_err(|e| format!("fingerprint task failed: {}", e))?;
+
     let vol = platform::home_volume_stats();
     let coverage = ctx_for_snapshot.coverage_snapshot(scanners_run, cancelled);
 
@@ -186,43 +198,58 @@ pub async fn is_app_running(name: String) -> bool {
     platform::is_app_running(&name)
 }
 
+/// Map a `CleanupRequest` onto items of the current report.
+///   - Requires a report and a matching `session_id` — if the user re-scanned
+///     between selecting and clicking "Clean up", the stale selection is
+///     refused before any filesystem work.
+///   - Phase 10 cross-check: every resolved item's id must equal
+///     SHA-256(path) re-derived now, so an id can only ever name the path it
+///     was minted for.
+///   - Unknown ids are an error, not silently dropped: the user must see
+///     exactly what will happen.
+pub fn resolve_cleanup_items(
+    report: Option<&ScanReport>,
+    req: &CleanupRequest,
+) -> Result<Vec<ScanItem>, String> {
+    let report = report.ok_or("No scan has been performed yet.".to_string())?;
+    if report.session_id != req.session_id {
+        return Err(
+            "Scan session mismatch — the list you selected from has been replaced. \
+             Please re-run the scan and select again."
+                .into(),
+        );
+    }
+    let wanted: std::collections::HashSet<&String> = req.item_ids.iter().collect();
+    let items: Vec<ScanItem> =
+        report.items.iter().filter(|i| wanted.contains(&i.id)).cloned().collect();
+    if items.is_empty() {
+        return Err("No matching items to clean.".into());
+    }
+    if items.len() != wanted.len() {
+        return Err(format!(
+            "{} selected item(s) are not in the current scan. Please re-run the scan.",
+            wanted.len() - items.len()
+        ));
+    }
+    if let Some(bad) = items.iter().find(|i| crate::safety::fingerprint::path_id(&i.path) != i.id) {
+        return Err(format!("Item id does not match its path ({}); refusing to clean.", bad.path));
+    }
+    Ok(items)
+}
+
 #[tauri::command]
 pub async fn cleanup(
     state: tauri::State<'_, SessionState>,
     req: CleanupRequest,
 ) -> Result<CleanupSummary, String> {
     // 1. Resolve item IDs back to the full ScanItems from the cached report.
-    //    Require the frontend to echo the session_id of the scan it was
-    //    viewing — if the user re-scanned between selecting and clicking
-    //    "Clean up", we refuse to act on the stale selection.
     let items: Vec<ScanItem> = {
         let guard = state
             .last_report
             .lock()
             .map_err(|_| "state lock poisoned".to_string())?;
-        let report = guard
-            .as_ref()
-            .ok_or("No scan has been performed yet.".to_string())?;
-
-        if report.session_id != req.session_id {
-            return Err(
-                "Scan session mismatch — the list you selected from has been replaced. \
-                 Please re-run the scan and select again."
-                    .into(),
-            );
-        }
-
-        let wanted: std::collections::HashSet<&String> = req.item_ids.iter().collect();
-        report
-            .items
-            .iter()
-            .filter(|i| wanted.contains(&i.id))
-            .cloned()
-            .collect()
+        resolve_cleanup_items(guard.as_ref(), &req)?
     };
-    if items.is_empty() {
-        return Err("No matching items to clean.".into());
-    }
 
     let results = tokio::task::spawn_blocking(move || {
         DeletionEngine::move_batch_to_trash(items, DeleteOptions::default())
@@ -513,4 +540,50 @@ pub async fn app_meta() -> HashMap<String, String> {
         crate::scanners::all_scanners().len().to_string(),
     );
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Category, RiskLevel};
+
+    fn report_with(paths: &[&str]) -> ScanReport {
+        ScanReport {
+            session_id: "S1".into(),
+            items: paths
+                .iter()
+                .map(|p| ScanItem::new((*p).into(), 1, "x", Category::Other, RiskLevel::SafeToClean, "", "", None))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn req(session: &str, ids: Vec<String>) -> CleanupRequest {
+        CleanupRequest { session_id: session.into(), item_ids: ids }
+    }
+
+    #[test]
+    fn resolve_requires_report_and_matching_session() {
+        let r = report_with(&["/tmp/a"]);
+        let id = r.items[0].id.clone();
+        assert!(resolve_cleanup_items(None, &req("S1", vec![id.clone()])).is_err());
+        assert!(resolve_cleanup_items(Some(&r), &req("OLD", vec![id.clone()])).unwrap_err().contains("session mismatch"));
+        assert_eq!(resolve_cleanup_items(Some(&r), &req("S1", vec![id])).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unknown_ids_are_an_error_not_silently_dropped() {
+        let r = report_with(&["/tmp/a", "/tmp/b"]);
+        let ids = vec![r.items[0].id.clone(), "f".repeat(64)];
+        assert!(resolve_cleanup_items(Some(&r), &req("S1", ids)).unwrap_err().contains("not in the current scan"));
+    }
+
+    #[test]
+    fn id_path_cross_check_rejects_tampered_report() {
+        let mut r = report_with(&["/tmp/cache"]);
+        let id = r.items[0].id.clone();
+        r.items[0].path = "/Users/me/Documents".into(); // id no longer names this path
+        let err = resolve_cleanup_items(Some(&r), &req("S1", vec![id])).unwrap_err();
+        assert!(err.contains("does not match its path"), "{}", err);
+    }
 }

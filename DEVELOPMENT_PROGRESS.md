@@ -172,6 +172,44 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 13 (2026-12-16) — Phase 10 ✅ Deletion safety hardening
+
+**Headline — closed a real hole:** the backend never enforced `RiskLevel::Protected`. Only the UI hid the delete button. `~/Downloads` is *folder*-protected (its children are deletable), so a Protected large file like `~/Downloads/installer.dmg` — and, since Phase 9, Protected large files from FullSystem / external-drive scans — would have been moved to Trash if its id reached `cleanup()`. Now refused in the engine regardless of what the frontend sends. The backend gate matches the UI's existing rule exactly (`risk !== 'protected'`), so nothing currently selectable becomes unselectable.
+
+**Shipped (all additive — no existing check removed, order preserved):**
+- 🟢 **`safety/fingerprint.rs`** — scan-time snapshot per item: `st_dev`, `st_ino`, file/dir, exact size, mtime (secs + nanos), SHA-256 for files ≤ 1 MiB. Captured in `scan()` for every item (rayon) and re-verified right before `trash::delete`:
+  - **Mount boundary** — `st_dev` differs → refused ("different filesystem").
+  - **Identity** — `st_ino` differs → refused ("replaced since the scan"), even if content/mtime are identical.
+  - **Mtime** — files: exact match required.
+  - **Content hash** — files ≤ 1 MiB: SHA-256 must match even if size and mtime were forged back.
+  - **Size** — files: exact.
+  - **Directories**: dev + ino + type only, **not mtime** — a live cache's directory mtime changes on every child add/remove, so an mtime rule would make every cache uncleanable. The existing 0.05×–10× drastic-size guard still applies to directories.
+  - Windows: std can't read volume serial / file index on stable → dev/ino `None`; size/mtime/hash still enforced.
+- 🟢 **`DeletionEngine::preflight()`** — every check, no side effects; `move_one` = preflight + trash. Order: (0) **risk gate**, (1) ProtectedPaths, (2) exists (now `lstat`), (3) canonicalize + re-check, (4) **fingerprint**, (5) size ratio, (6) `trash::delete`. `Options.require_fingerprint` (default **true**) refuses un-fingerprinted items.
+- 🟢 **`ScanItem.id` = SHA-256(path)** (hex) — replaces the 128-bit FNV-style `md5_ish` (audit finding #2). `ScanItem.fingerprint: Option<ScanFingerprint>` (`#[serde(default)]`).
+- 🟢 **`resolve_cleanup_items()`** (pulled out of `cleanup()`, unit-tested): session-id match (existing), **unknown ids are now an error** instead of being silently dropped, and **id ↔ path cross-check** (id must equal SHA-256(path) re-derived at cleanup time).
+- 🟢 `examples/probe_preflight.rs` — **dry run**: scan → fingerprint → `preflight()` only, prints pass/refuse reasons. Never calls `move_one`, never trashes.
+
+**NOT done — needs your decision 🔴:**
+- **Per-operation UAC elevation prompt (Windows)** from the Phase 10 brief. Elevating to delete is privilege escalation, which contradicts the product promise "no sudo / no privilege escalation" (HANDOVER §1: stop and ask before breaking a promise). Everything the app cleans lives in the user's own profile and needs no elevation. Recommendation: drop it; if some future item needs admin rights, report it as Protected ("requires administrator — use Explorer").
+
+**Deferred 🟡:**
+- Symlink audit finding #4 (canonicalize-fails fallback): now covered in practice — a dangling symlink passes `lstat`, fails canonicalize → refused; and fingerprint capture uses `lstat` so a swapped-in symlink changes ino → refused.
+- Content hashing of directory contents (would make scan cost unbounded) — directories rely on dev/ino + size ratio.
+- Windows dev/ino via `GetFileInformationByHandle` (would need a `windows` feature) — later.
+- Dev-Mac run: `cargo test --lib` (12 `protected_paths` + 4 original `deletion` tests are among the macOS-only/cross-platform set) and `cargo run --example probe_preflight deep`.
+
+**New / modified files:**
+- `src-tauri/src/safety/fingerprint.rs` **(new)** — capture/verify/path_id + 10 tests
+- `src-tauri/src/safety/deletion.rs` — risk gate, `preflight`, fingerprint step, `require_fingerprint`; 4 new tests; `size_mismatch_skipped` now fingerprints its item so it still reaches (and asserts) the size check
+- `src-tauri/src/safety/mod.rs` — `pub mod fingerprint`
+- `src-tauri/src/models.rs` — `ScanFingerprint`, `ScanItem.fingerprint`, id via SHA-256 (removed `md5_ish`)
+- `src-tauri/src/commands.rs` — fingerprint capture in `scan`, `resolve_cleanup_items` + 3 tests
+- `src-tauri/examples/probe_preflight.rs` **(new)**
+
+**Tests:** +17 new, all passing (fingerprint 10, deletion 4, cleanup resolution 3). Original 4 deletion tests still pass with unchanged assertions (one fixture gained a fingerprint).
+- **Expected on macOS: 107/107** (90 + 17). Linux: **84/86** (same 2 pre-existing macOS-only registry failures). `cargo check --lib --tests --examples` clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
+
 ### Session 12 (2026-12-16) — Phase 9 ✅ Storage explorer + large files + custom roots
 
 **Shipped:**
