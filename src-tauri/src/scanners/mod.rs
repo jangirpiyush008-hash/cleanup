@@ -20,6 +20,7 @@ pub mod browser_data;
 pub mod photo_library;
 pub mod duplicates;
 pub mod near_duplicates;
+pub mod storage_explorer;
 pub mod npm_cache;
 pub mod browser_cache;
 pub mod temp_files;
@@ -109,5 +110,16 @@ mod tests {
             "Quick must not include Docker");
         // And Quick must be a strict subset of Deep.
         assert!(scanners_for_mode(ScanMode::Quick).len() < scanners_for_mode(ScanMode::Deep).len());
+    }
+
+    #[test]
+    fn custom_folder_and_external_drive_run_large_files_only() {
+        // Phase 9: these modes used to select zero scanners. Large files is
+        // the first scanner that walks `ctx.custom_root`; the rest target
+        // fixed system locations and must not run against a user folder.
+        for mode in [ScanMode::CustomFolder, ScanMode::ExternalDrive] {
+            let names: Vec<&'static str> = scanners_for_mode(mode).iter().map(|s| s.name()).collect();
+            assert_eq!(names, vec!["Large files"], "{:?}", mode);
+        }
     }
 }

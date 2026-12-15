@@ -56,7 +56,9 @@ pub async fn scan(
     let started = chrono::Utc::now();
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    // Validate the custom-root requirement up front.
+    // Validate the custom-root requirement up front. Phase 9: the root is
+    // canonicalised and checked (exists, is a folder, external drive really
+    // is external) before any scanner sees it.
     let custom_root: Option<PathBuf> = match (req.mode, req.root.as_deref()) {
         (ScanMode::CustomFolder, None) | (ScanMode::ExternalDrive, None) => {
             return Err(format!(
@@ -64,9 +66,14 @@ pub async fn scan(
                 req.mode.label()
             ));
         }
-        (_, Some(p)) => Some(PathBuf::from(p)),
+        (ScanMode::CustomFolder, Some(p)) | (ScanMode::ExternalDrive, Some(p)) => {
+            Some(crate::scanners::storage_explorer::validate_scan_root(req.mode, p)?)
+        }
+        // Other modes have fixed roots; a stray `root` is ignored.
         _ => None,
     };
+    let large_threshold =
+        crate::scanners::large_files::validate_threshold(req.large_file_threshold)?;
 
     // Register a fresh cancel token for this scan.
     let cancel = Arc::new(AtomicBool::new(false));
@@ -90,7 +97,8 @@ pub async fn scan(
         custom_root,
         cancel.clone(),
         Some(tx),
-    );
+    )
+    .with_large_file_threshold(large_threshold);
     // Clones are cheap — ScanContext holds Arc/AtomicBool/Arc<Mutex>, all shared.
     // One clone for the blocking worker, one kept here to read the final snapshot.
     let ctx_for_work = ctx.clone();
@@ -313,6 +321,44 @@ pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, S
 }
 
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
+/// Phase 9: size tree for the treemap. `root` defaults to the home folder;
+/// a supplied root is validated like a CustomFolder scan root. Read-only,
+/// stays on one filesystem. Cancellable via `cancel_scan`.
+#[tauri::command]
+pub async fn storage_explorer(
+    state: tauri::State<'_, SessionState>,
+    root: Option<String>,
+    max_depth: Option<u32>,
+    top_children: Option<u32>,
+) -> Result<crate::models::StorageExplorerReport, String> {
+    use crate::scanners::storage_explorer::{explore, validate_scan_root, ExploreOptions};
+    let root = match root.as_deref() {
+        Some(p) => validate_scan_root(ScanMode::CustomFolder, p)?,
+        None => platform::home(),
+    };
+    let opts = ExploreOptions::clamped(max_depth, top_children);
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.current_cancel.lock() {
+        *guard = Some(cancel.clone());
+    }
+    let report = tokio::task::spawn_blocking(move || {
+        let ctx = ScanContext::new(uuid::Uuid::new_v4().to_string(), ScanMode::CustomFolder, Some(root.clone()), cancel, None);
+        explore(&ctx, &root, opts)
+    })
+    .await
+    .map_err(|e| format!("storage_explorer task failed: {}", e));
+    if let Ok(mut guard) = state.current_cancel.lock() {
+        *guard = None;
+    }
+    report
+}
+
+/// Phase 9: large-file threshold presets for the UI.
+#[tauri::command]
+pub async fn large_file_presets() -> Vec<crate::models::LargeFilePreset> {
+    crate::scanners::large_files::presets()
+}
+
 /// Phase 8b: perceptual near-duplicate images (dHash). Recommendation
 /// only — every image Protected, never auto-selectable. `threshold` is the
 /// max Hamming distance of 64 bits (default 8, clamped to 16).

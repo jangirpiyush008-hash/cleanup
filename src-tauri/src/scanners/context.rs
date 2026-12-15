@@ -36,6 +36,8 @@ pub struct ScanContext {
     pub mode: ScanMode,
     /// Optional root for CustomFolder / ExternalDrive modes.
     pub custom_root: Option<PathBuf>,
+    /// Phase 9: minimum size for `LargeFilesScanner`.
+    pub large_file_threshold: u64,
     pub cancel: Arc<AtomicBool>,
     pub coverage: Arc<ScanCoverage>,
     size_cache: Arc<Mutex<HashMap<PathBuf, u64>>>,
@@ -55,6 +57,7 @@ impl ScanContext {
             session_id,
             mode,
             custom_root,
+            large_file_threshold: crate::scanners::large_files::DEFAULT_THRESHOLD,
             cancel,
             coverage: Arc::new(ScanCoverage::default()),
             size_cache: Arc::new(Mutex::new(HashMap::new())),
@@ -72,6 +75,12 @@ impl ScanContext {
             Arc::new(AtomicBool::new(false)),
             None,
         )
+    }
+
+    /// Builder: override the large-file threshold (bytes).
+    pub fn with_large_file_threshold(mut self, bytes: u64) -> Self {
+        self.large_file_threshold = bytes;
+        self
     }
 
     pub fn is_cancelled(&self) -> bool {

@@ -236,6 +236,82 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 9: Storage explorer + large files ──────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageNodeKind {
+    Directory,
+    File,
+    /// App bundle / media library / other package — measured whole, shown
+    /// as a leaf (users think of it as one thing).
+    Package,
+    /// A directory on a different filesystem than the root. Not traversed,
+    /// sizes 0 — reported so it isn't mistaken for an empty folder.
+    MountPoint,
+    /// "N smaller items" — children beyond `top_children`, rolled up.
+    Aggregate,
+    /// Sockets, FIFOs, devices, symlinks (never followed).
+    Other,
+}
+
+/// One node of the storage tree. `apparent_bytes` is `st_size`;
+/// `allocated_bytes` is what the disk actually spends (`st_blocks × 512`),
+/// which is lower for sparse / compressed / cloud-evicted files. Hard links
+/// count once. Totals always include everything below the node, even when
+/// `children` was trimmed by depth or `top_children`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageNode {
+    pub name: String,
+    pub path: String,
+    pub kind: StorageNodeKind,
+    pub apparent_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+    /// True if this node or anything below it refused access, so the sizes
+    /// are a lower bound.
+    pub incomplete: bool,
+    /// True if this directory itself could not be listed.
+    pub permission_denied: bool,
+    pub children: Vec<StorageNode>,
+    /// Children exist but were not included because of `max_depth`.
+    pub children_omitted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StorageTotals {
+    pub apparent_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+    pub hard_links_collapsed: u64,
+    pub mount_points_skipped: u64,
+    pub dirs_skipped_permission: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageExplorerReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub root: String,
+    /// Stats of the volume that hosts `root`.
+    pub volume: VolumeStats,
+    pub max_depth: u32,
+    pub top_children: u32,
+    pub tree: StorageNode,
+    pub totals: StorageTotals,
+    pub cancelled: bool,
+    pub coverage: CoverageReport,
+}
+
+/// A selectable large-file threshold for the UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LargeFilePreset {
+    pub label: String,
+    pub bytes: u64,
+}
+
 // ─── Phase 8b: Perceptual near-duplicate images ───────────────────
 
 /// One image in a near-duplicate group.
@@ -785,4 +861,8 @@ pub struct ScanRequest {
     pub mode: ScanMode,
     /// Required for `CustomFolder` and `ExternalDrive` modes.
     pub root: Option<String>,
+    /// Phase 9: large-file threshold in bytes. Defaults to 500 MB; must be
+    /// within 10 MB ..= 1 TB.
+    #[serde(default)]
+    pub large_file_threshold: Option<u64>,
 }

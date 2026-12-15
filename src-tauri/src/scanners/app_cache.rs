@@ -53,6 +53,8 @@ impl Scanner for AppCacheScanner {
         };
 
         for entry in entries.filter_map(Result::ok) {
+            // Phase 9 (Phase 2 addendum): honour cancellation between apps.
+            if ctx.is_cancelled() { break; }
             let path = entry.path();
             let Some(name_os) = path.file_name() else { continue };
             let name = name_os.to_string_lossy().to_string();

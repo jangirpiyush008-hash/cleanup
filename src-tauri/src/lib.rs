@@ -32,6 +32,8 @@ pub fn run() {
             commands::media_report,
             commands::duplicate_report,
             commands::near_duplicate_report,
+            commands::storage_explorer,
+            commands::large_file_presets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

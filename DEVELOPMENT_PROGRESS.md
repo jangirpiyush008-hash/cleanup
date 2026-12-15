@@ -172,6 +172,40 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 12 (2026-12-16) — Phase 9 ✅ Storage explorer + large files + custom roots
+
+**Shipped:**
+- 🟢 **`storage_explorer.rs`** — size tree for the treemap. Each node: `apparent_bytes` (`st_size`) **and** `allocated_bytes` (`st_blocks×512`), file/dir counts, `incomplete` / `permission_denied`, `children_omitted`. Top-N children per directory (default 12, max 100) with the remainder rolled into one `Aggregate` node; depth-limited output (default 3, max 8) — **totals always cover the full subtree**, so treemap areas are honest. Stat-only, never follows symlinks, **never crosses a mount boundary** (`st_dev`; other filesystems become 0-byte `MountPoint` leaves), hard links counted once, packages (`.app`, libraries, `.framework`, …) shown as single `Package` leaves, cancellable via `cancel_scan`, recursion guard at 256 levels.
+- 🟢 **`validate_scan_root(mode, path)`** — single gate for user-supplied roots: absolute, exists, canonicalised, is a folder; `ExternalDrive` must be `/Volumes/<name>` on macOS (boot volume canonicalises to `/` and is refused), `/media|/mnt|/run/media` on Linux, a non-home drive on Windows. `scan()` now validates CustomFolder/ExternalDrive roots with it (previously the raw string was passed through unchecked).
+- 🟢 **`ctx.custom_root` finally consumed.** Before this phase **CustomFolder and ExternalDrive modes selected zero scanners** (every scanner defaulted to Deep+FullSystem), so those scans returned nothing. `LargeFilesScanner` now runs in Deep / FullSystem / CustomFolder / ExternalDrive; registry test pins CustomFolder + ExternalDrive to exactly `["Large files"]`.
+- 🟢 **Large-files revamp** — user threshold via `ScanRequest.large_file_threshold` (validated 10 MB ..= 1 TB, default 500 MB; `large_file_presets` command returns 100 MB / 250 MB / 500 MB / 1 GB / 5 GB / 10 GB). Recursive walk (was top-level only) with `same_file_system(true)`, symlinks not followed, packages reported whole, `.Trash` skipped, **one item per inode** (extra hard-link names noted as "(+N hard links)"), per-root "N sub-folders could not be read" errors, a vanished user-chosen root is an error not silence, list capped at 100. Roots per mode: Deep = Downloads/Movies/Desktop, FullSystem = whole home, Custom/External = the chosen root.
+- 🟢 **Every large file stays Protected in every mode.** The old code would have made non-personal paths (e.g. an external drive) `Review` = selectable for Trash. Deliberately not enabled until Phase 10's mount-boundary + mtime re-checks exist.
+- 🟢 **Phase 2 addendum closed**: explicit `is_cancelled()` checks in `LargeFilesScanner` (per entry) and `AppCacheScanner` (per app).
+- 🟢 **Commands**: `storage_explorer(root?, max_depth?, top_children?)`, `large_file_presets()`. `ScanContext::with_large_file_threshold()` builder (existing `ScanContext::new` signature unchanged).
+- 🟢 `examples/probe_storage.rs` — `cargo run --release --example probe_storage [root] [threshold_MB]`.
+
+**Live run (Linux container, `probe_storage / 100`):** 218,756 files / 36,418 dirs in **9.1 s** (release); 22.63 GB allocated vs 22.08 GB apparent; **10 mount points skipped** (`/proc`, `/sys`, `/dev`, …) and **547 hard links collapsed**; large-file pass 0.5 s. This run caught a real bug — Cargo hard-links `target/debug/X` ↔ `target/debug/deps/X` and the first large-file version listed both — fixed + regression test.
+
+**Deferred 🟡:**
+- **Dev-Mac live probe** — `cargo run --release --example probe_storage` (home) and `… probe_storage /Volumes/<drive> 1024` for an external disk.
+- Treemap **layout** (squarify) is a frontend concern → Phase 11; this phase ships the data.
+- Windows `allocated_bytes` ≈ apparent (needs `GetCompressedFileSizeW`); Windows mount-boundary detection relies on walkdir's `same_file_system` for large files, explorer has none on Windows yet.
+- `Review` tier for large files on external drives → after Phase 10.
+- Other scanners still ignore CustomFolder/ExternalDrive by design (they target fixed app/system locations). Duplicates / near-duplicates / media could accept `ctx.custom_root` via their existing `build_with*` entry points when the UI wants it.
+
+**New / modified files:**
+- `src-tauri/src/scanners/storage_explorer.rs` **(new)** — explorer + `validate_scan_root` + 6 tests
+- `src-tauri/src/scanners/large_files.rs` — rewritten (threshold, modes, recursion, packages, hard links, cancellation) + 7 tests
+- `src-tauri/src/scanners/app_cache.rs` — cancellation check
+- `src-tauri/src/scanners/context.rs` — `large_file_threshold` field + builder
+- `src-tauri/src/scanners/mod.rs` — module + `custom_folder_and_external_drive_run_large_files_only` test
+- `src-tauri/src/models.rs` — `StorageNodeKind`, `StorageNode`, `StorageTotals`, `StorageExplorerReport`, `LargeFilePreset`; `ScanRequest.large_file_threshold`
+- `src-tauri/src/commands.rs`, `lib.rs` — root/threshold validation in `scan`, 2 new commands
+- `src-tauri/examples/probe_storage.rs` **(new)**
+
+**Tests:** +14 new, all passing (explorer: totals through trimming/depth, hard links/symlinks/sparse allocation, packages as leaves, cancellation, root validation, option clamping; large files: custom root + recursion + threshold + all Protected, packages whole, hard links once, cancellation, vanished root reported, threshold/presets, Quick has no roots; registry: custom modes run Large files only).
+- **Expected on macOS: 90/90** (76 + 14). Linux: **68/70** (same 2 pre-existing macOS-only failures). `cargo check --lib --tests --examples` clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
+
 ### Session 11 (2026-12-16) — Phase 8c ✅ HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO (+ Windows build fix)
 
 **Shipped:**
