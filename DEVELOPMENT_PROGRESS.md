@@ -172,6 +172,20 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 17d (2026-12-15) — v3.0.0 DMG published by CI ✅
+
+- `.github/workflows/release-mac.yml` is live. On each push to main it checks whether release `v<version>` has `MacCleanup-<version>-universal.dmg`. If not, it:
+  1. builds it on a GitHub Mac, ad-hoc signed;
+  2. uploads the DMG and its `.sha256`;
+  3. pushes an empty commit so Railway redeploys the website.
+- First run failed: GitHub has retired the `macos-14` build machine. Fixed from the Mac session (`46d22f4`) by switching to `macos-15`.
+- Published: `MacCleanup-3.0.0-universal.dmg`, 9.6 MB, SHA-256 `7656a6ec…bdeddeb`. Bot redeploy commit: `cd6f975`.
+- Checked here:
+  - Checksum OK.
+  - The app's Info.plist has `CFBundleShortVersionString` 3.0.0 and bundle id `dev.stackpicks.maccleanup`.
+  - The bundled `icon.icns` is byte-identical to the repo's new icon.
+- Still Phase 15: Developer ID signing and notarization. Until then, first launch needs right-click → Open, or Privacy & Security → Open Anyway.
+
 ### Session 17c (2026-12-15) — Release 3.0.0 prepared (build pending on a Mac)
 
 - Why: the website still served the v0.2.0 DMG (old UI, old icon). None of the 3.0 work had ever been packaged.

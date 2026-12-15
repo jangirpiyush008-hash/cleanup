@@ -133,7 +133,7 @@ Expect `skipped-permission` / TCC prompts for Desktop, Documents and Downloads u
 - [ ] **Website when the release ships:**
   - [x] The "Coming soon… early-access v0.2.0" strip now hides itself once the site serves a 3.x DMG (`site.js`), so it needs no edit at release.
   - [x] The Dockerfile fetches `v3.0.0/MacCleanup-3.0.0-universal.dmg` and falls back to the v0.2.0 DMG until that is uploaded. `/download/mac` serves the newest `.dmg`; with none present it returns a 503 page.
-  - [ ] On the Mac: `scripts/release-mac.sh --publish` (builds the universal DMG, names it `MacCleanup-3.0.0-universal.dmg`, creates release `v3.0.0`), then redeploy the website.
+  - [x] v3.0.0 DMG published by `.github/workflows/release-mac.yml` (runs on push to main and triggers the website redeploy). `scripts/release-mac.sh` is the manual alternative on a Mac.
   - The Dockerfile downloads installers without a checksum check, so pin SHA-256 hashes.
 - [ ] Run everything in "Dev-Mac live-probe snapshot" above first.
 
