@@ -50,6 +50,7 @@ pub async fn volume_stats() -> VolumeStats {
 pub async fn scan(
     app: tauri::AppHandle,
     state: tauri::State<'_, SessionState>,
+    progress: tauri::State<'_, crate::progress::ProgressState>,
     req: Option<ScanRequest>,
 ) -> Result<ScanReport, String> {
     let req = req.unwrap_or_default();
@@ -179,6 +180,21 @@ pub async fn scan(
     if let Ok(mut guard) = state.current_cancel.lock() {
         *guard = None;
     }
+    // Phase 12: log the scan (summary only, no paths) and award XP for a
+    // finished scan. A stopped scan is logged but earns nothing.
+    progress.log("scan", crate::progress::scan_summary(&report));
+    if !report.coverage.scanners_cancelled {
+        use crate::progress::Kind;
+        let mut kinds = vec![Kind::ScanCompleted];
+        if matches!(report.mode, ScanMode::Deep | ScanMode::FullSystem) {
+            kinds.push(Kind::DeepScan);
+        }
+        if report.items.iter().any(|i| i.risk == RiskLevel::Protected) {
+            kinds.push(Kind::ProtectedFound);
+        }
+        emit_award(&app, progress.award_all(&kinds));
+    }
+
     Ok(report)
 }
 
@@ -239,7 +255,9 @@ pub fn resolve_cleanup_items(
 
 #[tauri::command]
 pub async fn cleanup(
+    app: tauri::AppHandle,
     state: tauri::State<'_, SessionState>,
+    progress: tauri::State<'_, crate::progress::ProgressState>,
     req: CleanupRequest,
 ) -> Result<CleanupSummary, String> {
     // 1. Resolve item IDs back to the full ScanItems from the cached report.
@@ -266,12 +284,38 @@ pub async fn cleanup(
         .sum();
 
     let vol = platform::home_volume_stats();
-    Ok(CleanupSummary {
+    let summary = CleanupSummary {
         results,
         total_reclaimed,
         volume_free_after: vol.free,
         volume_used_after: vol.used,
-    })
+    };
+
+    // Phase 12: XP only after the Trash confirmed at least one move, and a
+    // flat amount — never scaled by bytes. A dry run of the same scan first
+    // earns the "careful cleanup" bonus.
+    progress.log("cleanup", crate::progress::cleanup_summary(&summary));
+    let moved = summary.results.iter().any(|r| matches!(r.outcome, DeletionOutcome::MovedToTrash));
+    if moved {
+        use crate::progress::Kind;
+        let mut kinds = vec![Kind::CleanupConfirmed];
+        let careful = progress
+            .dry_run_session
+            .lock()
+            .map(|g| g.as_deref() == Some(req.session_id.as_str()))
+            .unwrap_or(false);
+        if careful {
+            kinds.push(Kind::CarefulCleanup);
+        }
+        emit_award(&app, progress.award_all(&kinds));
+    }
+    Ok(summary)
+}
+
+fn emit_award(app: &tauri::AppHandle, r: crate::progress::AwardResult) {
+    if r.xp > 0 || r.level_up.is_some() || !r.unlocked.is_empty() {
+        let _ = app.emit("mc:progress", &r);
+    }
 }
 
 /// Phase 11: the real dry run. Resolves the selection exactly like
@@ -279,7 +323,9 @@ pub async fn cleanup(
 /// gate cleanup uses — on each item. Nothing is moved, renamed or written.
 #[tauri::command]
 pub async fn cleanup_preflight(
+    app: tauri::AppHandle,
     state: tauri::State<'_, SessionState>,
+    progress: tauri::State<'_, crate::progress::ProgressState>,
     req: CleanupRequest,
 ) -> Result<Vec<PreflightVerdict>, String> {
     let items: Vec<ScanItem> = {
@@ -289,9 +335,79 @@ pub async fn cleanup_preflight(
             .map_err(|_| "state lock poisoned".to_string())?;
         resolve_cleanup_items(guard.as_ref(), &req)?
     };
-    tokio::task::spawn_blocking(move || preflight_all(items))
+    let verdicts = tokio::task::spawn_blocking(move || preflight_all(items))
         .await
-        .map_err(|e| format!("preflight task failed: {}", e))
+        .map_err(|e| format!("preflight task failed: {}", e))?;
+
+    // Phase 12: a dry run is the careful habit we reward.
+    let pass = verdicts.iter().filter(|v| v.would_move).count();
+    progress.log("dry-run", serde_json::json!({ "pass": pass, "refused": verdicts.len() - pass }));
+    if let Ok(mut g) = progress.dry_run_session.lock() {
+        *g = Some(req.session_id.clone());
+    }
+    emit_award(&app, progress.award_all(&[crate::progress::Kind::DryRun]));
+    Ok(verdicts)
+}
+
+// ─── Phase 12: progress + activity ───────────────────────────────
+
+#[tauri::command]
+pub async fn progress_status(
+    progress: tauri::State<'_, crate::progress::ProgressState>,
+) -> Result<crate::progress::ProgressStatus, String> {
+    let guard = progress.store.lock().map_err(|_| "progress lock poisoned".to_string())?;
+    match guard.as_ref() {
+        Some(store) => store.status().map_err(|e| e.to_string()),
+        None => Err("Progress isn't available on this Mac right now.".into()),
+    }
+}
+
+/// UI-only events (allow-listed, capped per day). Work events such as scans,
+/// dry runs and cleanups are recorded by their own commands.
+#[tauri::command]
+pub async fn progress_record(
+    app: tauri::AppHandle,
+    progress: tauri::State<'_, crate::progress::ProgressState>,
+    kind: String,
+) -> Result<crate::progress::AwardResult, String> {
+    let k = crate::progress::Kind::from_ui(&kind).ok_or_else(|| format!("Unknown progress event: {}", kind))?;
+    let r = progress.award_all(&[k]);
+    emit_award(&app, r.clone());
+    Ok(r)
+}
+
+#[tauri::command]
+pub async fn progress_reset(
+    progress: tauri::State<'_, crate::progress::ProgressState>,
+) -> Result<(), String> {
+    let mut guard = progress.store.lock().map_err(|_| "progress lock poisoned".to_string())?;
+    match guard.as_mut() {
+        Some(store) => store.reset().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn activity_list(
+    progress: tauri::State<'_, crate::progress::ProgressState>,
+    limit: Option<i64>,
+) -> Result<Vec<crate::progress::ActivityEntry>, String> {
+    let guard = progress.store.lock().map_err(|_| "progress lock poisoned".to_string())?;
+    match guard.as_ref() {
+        Some(store) => store.activity(limit.unwrap_or(200).clamp(1, 500)).map_err(|e| e.to_string()),
+        None => Ok(vec![]),
+    }
+}
+
+#[tauri::command]
+pub async fn activity_clear(
+    progress: tauri::State<'_, crate::progress::ProgressState>,
+) -> Result<(), String> {
+    let guard = progress.store.lock().map_err(|_| "progress lock poisoned".to_string())?;
+    match guard.as_ref() {
+        Some(store) => store.clear_activity().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }
 
 pub fn preflight_all(items: Vec<ScanItem>) -> Vec<PreflightVerdict> {

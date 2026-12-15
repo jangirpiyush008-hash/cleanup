@@ -172,6 +172,27 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 15 (2026-12-15) — Phase 12 ✅ MacBot progress (SQLite gamification)
+
+**New dependency (approved by user):** `rusqlite 0.31` with `bundled` (SQLite compiled in; ~1–1.5 MB in the release binary; needs the C compiler Tauri builds already require). Chosen for MSRV 1.75.
+
+**Store — `src-tauri/src/progress.rs` (new):** `progress.sqlite` in the app data folder (`~/Library/Application Support/dev.stackpicks.maccleanup/`), WAL, `PRAGMA user_version = 1`.
+- Tables: `xp_events(kind, xp, day, at)`, `achievements(id, unlocked_at)`, `user_level(id=1, level, xp_total, updated_at)`, plus `activity(kind, at, summary)` — the Activity log moved here from localStorage (summaries only, never paths; capped at 500 rows).
+- **Never gates functionality:** if the DB can't open, `ProgressState` is disabled, every command still works, the profile says progress isn't available.
+- **XP for careful behaviour, never bytes:** finished scan 10 (+5 Deep/Full, +5 if protected data was found), dry run 15, confirmed cleanup 20 flat (+10 when a dry run of the same scan came first), taking an item back out during review 5, checking scan coverage 5. Per-kind daily caps (events still counted for achievements, XP stops). A stopped scan earns nothing.
+- **Trust boundary:** scan / dry-run / cleanup XP is awarded inside those commands after the work actually happened (cleanup only when ≥1 item was moved to Trash). The webview can report only `review_trimmed` and `coverage_viewed` (allow-list).
+- Levels 1–7: Newcomer 0, Explorer 60, Tidy 180, Careful 400, Thorough 750, Guardian 1250, Curator 2000.
+- 10 achievements (all behaviour-based; the old byte-based "Gigabyte club" / "Spring clean" are gone): First look, Deep diver, Measure twice, Fresh start, Guardian, Second thoughts, Read the fine print, Careful hands (5 cleanups after a dry run), Regular check-up (10 scans), Good habit (scans in 4 different ISO weeks).
+- Commands: `progress_status`, `progress_record(kind)`, `progress_reset` (keeps the activity log), `activity_list(limit)`, `activity_clear`. Event `mc:progress { xp, level_up, unlocked[] }`.
+
+**Frontend:** `lib/activity.js` now reads from the backend (old `mc.activity.v1` localStorage key removed — 3.0 was never released, nothing to migrate). MacBot profile shows level name, XP bar, counts, achievements with unlock time and the XP rules. Toasts for level-ups and achievements, shown after the work's own reaction (cleanup celebration still only after the backend confirms). Settings: "MacBot progress · Reset" (two-click confirm). Sidebar "Lv n" hidden when progress is unavailable.
+
+**Verified in the real app (fresh data folder):** onboarding → Deep scan (+15, First look + Deep diver) → review, removed one item (Second thoughts) → dry run (Measure twice) → Move to Trash (+30, level 2 Explorer toast, Fresh start) → profile 5/10, 65 XP → app restart keeps progress → reset clears XP/achievements/level, keeps 3 activity rows. DB inspected directly: no paths stored.
+
+**Tests:** +10 (`progress::tests`: levels, unlock-once, daily cap, flat cleanup XP, level-up reporting, ISO-week habit, UI allow-list, reset keeps activity, persistence across reopen, disabled store never fails). Linux: 95 passed, same 2 pre-existing registry failures. `cargo check --lib --tests` clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
+
+**Deferred:** robot skins (listed in the Phase 1 plan, not in the §6.6 brief); storing scan fingerprints in SQLite for incremental re-scan (the store is ready for it).
+
 ### Session 14 (2026-12-15) — Phase 11 ✅ Brand, MacBot, app + website redesign
 
 **Shared brand kit (`brand/`, synced to `src/brand` + `landing/brand` by `npm run brand:sync`; `brand:check` fails on drift):**

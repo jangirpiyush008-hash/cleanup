@@ -29,6 +29,7 @@ uuid             = { version = "1", features = ["v4"] } # scan session IDs
 plist            = "1.7"              # macOS Info.plist parsing (binary + XML)
 thiserror        = "1"
 chrono           = { version = "0.4", features = ["serde"] }
+rusqlite         = { version = "0.31", features = ["bundled"] } # Phase 12: MacBot progress + activity log (SQLite compiled in)
 sha2             = "0.10"             # Phase 8: streaming SHA-256 for duplicate detection
 image            = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "tiff", "bmp"] } # Phase 8b: pure-Rust decoders for perceptual hashing (pinned 0.25.5 in Cargo.lock for MSRV)
 

@@ -138,6 +138,10 @@ export function settings(S) {
         <button class="btn btn--secondary btn--sm" data-action="clear-history" ${S.activity.length ? '' : raw('disabled')}>Clear</button>
       </div>
       <div class="setting">
+        <div><div class="setting__title">MacBot progress</div><div class="subtle">${S.progress ? `Level ${S.progress.level} · ${S.progress.xp_total} XP · stored on this Mac.` : 'Not available.'}</div></div>
+        <button class="btn ${S.resetArmed ? 'btn--danger' : 'btn--secondary'} btn--sm" data-action="reset-progress" ${S.progress?.xp_total ? '' : raw('disabled')}>${S.resetArmed ? 'Click again to reset' : 'Reset'}</button>
+      </div>
+      <div class="setting">
         <div><div class="setting__title">Welcome screens</div><div class="subtle">Show the introduction again.</div></div>
         <button class="btn btn--secondary btn--sm" data-action="reset-onboarding">Show</button>
       </div>
@@ -158,34 +162,49 @@ export function settings(S) {
 const FACE_STATE = { happy: 'happy', excited: 'discovering', focused: 'inspecting', scanning: 'scanning', thinking: 'thinking', surprised: 'duplicates', success: 'celebrating', warning: 'protected', error: 'error', sleeping: 'sleeping' };
 
 export function robotProfile(S) {
-  const s = activity.stats(S.activity);
-  const lv = activity.level(s);
+  const p = S.progress;
+  const head = pageHead({ eyebrow: 'MacBot', title: 'Your cleanup companion', sub: 'MacBot levels up when you clean carefully: scanning, running a dry run, reviewing your picks and leaving protected data alone. It never depends on how much you delete, and nothing in the app is ever locked behind a level.' });
+  if (!p) {
+    return html`${head}
+      <section class="card profile-hero">
+        <div class="profile-hero__robot" data-robot-slot data-robot-state="greeting"></div>
+        <div class="profile-hero__body"><div class="empty"><h3>Progress isn’t available</h3><p class="subtle">Mac Cleaner couldn’t open its progress file. Everything else works as usual.</p></div></div>
+      </section>${expressions()}`;
+  }
+  const c = p.counts;
+  const got = p.achievements.filter((a) => a.unlocked_at).length;
+  const top = p.level >= p.max_level;
   return html`
-    ${pageHead({ eyebrow: 'MacBot', title: 'Your cleanup companion', sub: 'Levels and achievements come from what you’ve actually done in Mac Cleaner on this Mac.' })}
+    ${head}
     <section class="card profile-hero">
       <div class="profile-hero__robot" data-robot-slot data-robot-state="greeting"></div>
       <div class="profile-hero__body">
-        <div class="eyebrow">Level</div>
-        <div class="level"><span class="level__n num">${lv.level}</span>
-          <div class="level__bar"><div class="meter"><span class="meter__fill" style="width:${fmt.pct(lv.into, lv.need).toFixed(1)}%"></span></div>
-          <div class="subtle num">${lv.into} / ${lv.need} points to level ${lv.level + 1}</div></div></div>
+        <div class="eyebrow">Level ${p.level} of ${p.max_level}</div>
+        <div class="level"><span class="level__n num">${p.level}</span>
+          <div class="level__bar">
+            <div class="level__name">${p.level_name}</div>
+            <div class="meter" role="progressbar" aria-label="Progress to the next level" aria-valuemin="0" aria-valuemax="${p.xp_for_level || 1}" aria-valuenow="${top ? 1 : p.xp_into_level}"><span class="meter__fill" style="width:${top ? 100 : fmt.pct(p.xp_into_level, p.xp_for_level).toFixed(1)}%"></span></div>
+            <div class="subtle num">${top ? `${p.xp_total} XP · top level` : `${p.xp_into_level} / ${p.xp_for_level} XP to level ${p.level + 1}`}</div>
+          </div></div>
         <div class="profile-stats">
-          <div><b class="num">${s.scans}</b><span class="subtle">scans</span></div>
-          <div><b class="num">${s.itemsMoved}</b><span class="subtle">items cleaned</span></div>
-          <div><b class="num">${fmt.bytes(s.reclaimed)}</b><span class="subtle">reclaimed</span></div>
+          <div><b class="num">${c.scans}</b><span class="subtle">scans finished</span></div>
+          <div><b class="num">${c.dry_runs}</b><span class="subtle">dry runs</span></div>
+          <div><b class="num">${c.careful_cleanups}</b><span class="subtle">careful cleanups</span></div>
         </div>
-        <p class="subtle">Points: 10 per scan, 15 per cleanup, 5 per dry run, and 5 for every 256 MB moved to the Trash.</p>
+        <p class="subtle">XP: finished scan 10 (+5 Deep), dry run 15, confirmed cleanup 20 (+10 after a dry run), taking an item back out during review 5. A few per day count.</p>
       </div>
     </section>
     <section class="card card--pad">
-      <div class="card-head"><h3>${raw(icon('trophy'))} Achievements</h3><span class="subtle">${activity.ACHIEVEMENTS.filter((a) => a.test(s)).length} of ${activity.ACHIEVEMENTS.length}</span></div>
+      <div class="card-head"><h3>${raw(icon('trophy'))} Achievements</h3><span class="subtle">${got} of ${p.achievements.length}</span></div>
       <div class="achievements">
-        ${activity.ACHIEVEMENTS.map((a) => {
-          const got = a.test(s);
-          return html`<div class="ach ${got ? 'ach--got' : ''}"><span class="ach__icon">${raw(icon(got ? 'trophy' : 'lock', 'icon icon--sm'))}</span><div><b>${a.title}</b><div class="subtle">${a.detail}</div></div></div>`;
-        })}
+        ${p.achievements.map((a) => html`<div class="ach ${a.unlocked_at ? 'ach--got' : ''}"><span class="ach__icon">${raw(icon(a.unlocked_at ? 'trophy' : 'lock', 'icon icon--sm'))}</span><div><b>${a.title}</b><div class="subtle">${a.detail}${a.unlocked_at ? html` · ${fmt.ago(a.unlocked_at)}` : ''}</div></div></div>`)}
       </div>
     </section>
+    ${expressions()}`;
+}
+
+function expressions() {
+  return html`
     <section class="card card--pad">
       <div class="card-head"><h3>${raw(icon('robot'))} Expressions</h3><span class="subtle">Tap to preview</span></div>
       <div class="faces">

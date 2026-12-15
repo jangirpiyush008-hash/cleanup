@@ -66,7 +66,7 @@ export function nav(route, ctx) {
         ${g.items.map((it) => link(it, it.route === 'scan' ? scanBadge : ''))}
       </div>`),
     foot: html`
-      ${link({ route: 'robot', label: 'MacBot', icon: 'robot' }, html`<span class="nav-item__meta">Lv ${ctx.level}</span>`)}
+      ${link({ route: 'robot', label: 'MacBot', icon: 'robot' }, ctx.level ? html`<span class="nav-item__meta">Lv ${ctx.level}</span>` : '')}
       ${link({ route: 'settings', label: 'Settings', icon: 'settings' })}`,
   };
 }

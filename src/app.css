@@ -417,6 +417,7 @@ body[data-route='onboarding'] .view { max-width: 980px; min-height: 100vh; align
 .profile-hero__robot { height: 290px; background: radial-gradient(260px 220px at 50% 60%, var(--accent-softer), transparent 70%); }
 .profile-hero__body { padding: var(--space-6) var(--space-7) var(--space-6) 0; display: grid; gap: var(--space-4); }
 .level { display: flex; align-items: center; gap: var(--space-5); }
+.level__name { font-size: var(--text-lg); font-weight: var(--weight-semibold); margin-bottom: 6px; }
 .level__n { font-size: var(--text-6xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-tighter); line-height: 1; color: var(--accent-text); }
 .level__bar { flex: 1; display: grid; gap: 6px; font-size: var(--text-xs); }
 .profile-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); }

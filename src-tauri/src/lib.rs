@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod models;
 pub mod platform;
+pub mod progress;
 pub mod safety;
 pub mod scanners;
 
@@ -15,6 +16,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(SessionState::default())
+        .setup(|app| {
+            // Phase 12: MacBot progress lives in the app's own data folder
+            // (e.g. ~/Library/Application Support/dev.stackpicks.maccleanup).
+            use tauri::Manager;
+            let state = match app.path().app_data_dir() {
+                Ok(dir) => progress::ProgressState::open(&dir.join("progress.sqlite")),
+                Err(_) => progress::ProgressState::disabled(),
+            };
+            app.manage(state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::volume_stats,
             commands::scan,
@@ -35,6 +47,11 @@ pub fn run() {
             commands::near_duplicate_report,
             commands::storage_explorer,
             commands::large_file_presets,
+            commands::progress_status,
+            commands::progress_record,
+            commands::progress_reset,
+            commands::activity_list,
+            commands::activity_clear,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

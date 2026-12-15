@@ -42,6 +42,12 @@ export const api = {
   cancelScan: () => invoke('cancel_scan'),
   cleanup: (req) => invoke('cleanup', { req }),
   preflight: (req) => invoke('cleanup_preflight', { req }),
+  // Phase 12: MacBot progress + activity log (SQLite, written by the backend)
+  progress: () => invoke('progress_status'),
+  progressRecord: (kind) => invoke('progress_record', { kind }),
+  progressReset: () => invoke('progress_reset'),
+  activity: (limit) => invoke('activity_list', { limit }),
+  activityClear: () => invoke('activity_clear'),
   openTrash: () => invoke('open_trash'),
   isAppRunning: (name) => invoke('is_app_running', { name }),
   permissions: () => invoke('permission_report'),

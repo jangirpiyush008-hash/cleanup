@@ -41,8 +41,9 @@ const S = {
   modal: null,
   cleaningCount: 0,
   cleanup: null,
-  activity: activity.all(),
-  lastScan: activity.lastScan(),
+  activity: [],
+  lastScan: null,
+  progress: null,    // MacBot level/XP/achievements from the SQLite store
   data: {},          // per-screen backend reports: { status, data, error }
   ui: { theme: pref(KEY.theme, 'system'), sound: pref(KEY.sound, '0') === '1', motion: pref(KEY.motion, 'full'), roam: pref(KEY.roam, '1') !== '0' },
   appSel: null,
@@ -88,7 +89,7 @@ function render() {
   document.body.dataset.route = S.route;
   app.classList.toggle('is-onboarding', S.route === 'onboarding');
 
-  const lvl = activity.level(activity.stats(S.activity)).level;
+  const lvl = S.progress?.level || null;
   const n = nav(S.route, { scanning: S.scanning, level: lvl });
   document.getElementById('nav').innerHTML = String(html`${n.nav}`);
   document.getElementById('nav-foot').innerHTML = String(n.foot);
@@ -136,6 +137,7 @@ function onEnter(route) {
   const l = LOADERS[route];
   if (l && !S.data[l[0]]) load(l[0], l[1]);
   if (route === 'review') { S.preflight = null; checkRunningApps(); }
+  if (route === 'coverage' && S.lastScan) recordUi('coverage_viewed');
   if (route === 'scan' && !S.presets.length) api.largeFilePresets().then((p) => { S.presets = p; render(); }).catch(() => {});
   if (route === 'duplicates' && !S.data.duplicates) load('duplicates', () => api.duplicates(null), onDuplicates);
   if (route === 'storage' && !S.data.storage) loadStorage(null);
@@ -176,10 +178,35 @@ function loadStorage(root, depth) {
 function toast(msg, kind = 'info') {
   const el = document.createElement('div');
   el.className = `toast ${kind === 'error' ? 'toast--error' : ''}`;
-  el.innerHTML = String(html`${raw(icon(kind === 'error' ? 'alert' : 'info', 'icon icon--sm'))}<div>${msg}</div>`);
+  el.innerHTML = String(html`${raw(icon(kind === 'error' ? 'alert' : kind === 'success' ? 'trophy' : 'info', 'icon icon--sm'))}<div>${msg}</div>`);
   document.getElementById('toasts').appendChild(el);
   setTimeout(() => el.remove(), kind === 'error' ? 8000 : 4500);
 }
+
+// ─── MacBot progress (Phase 12) ───────────────────────────────────
+// The backend awards XP when it finishes real work and announces it here.
+// Level-ups and achievements are cosmetic: nothing is ever locked.
+async function refreshActivity() {
+  const [list, prog] = await Promise.all([activity.load(), activity.loadProgress()]);
+  S.activity = list;
+  S.lastScan = activity.lastScan(list);
+  S.progress = prog;
+}
+
+function recordUi(kind) {
+  api.progressRecord(kind).catch(() => { /* progress is optional */ });
+}
+
+listen('mc:progress', async (r) => {
+  S.progress = await activity.loadProgress();
+  const lines = [];
+  if (r.level_up) lines.push(`MacBot reached level ${r.level_up} · ${S.progress?.level_name || ''}`.trim());
+  for (const a of r.unlocked || []) lines.push(`Achievement unlocked: ${a.title}`);
+  // Let the work's own reaction (e.g. the cleanup celebration) play first.
+  lines.forEach((msg, i) => setTimeout(() => toast(msg, 'success'), 1200 + i * 900));
+  if (lines.length) setTimeout(() => robot.react('discovering'), 2600);
+  render();
+});
 
 // ─── Live scan progress (real events only) ────────────────────────
 let lastReact = 0;
@@ -246,7 +273,7 @@ const ACTIONS = {
     sfx.play('tick');
     render();
   },
-  deselect: (d) => { S.selection.delete(d.id); S.preflight = null; render(); },
+  deselect: (d) => { S.selection.delete(d.id); S.preflight = null; render(); recordUi('review_trimmed'); },
   'toggle-group': (d, el) => {
     const items = S.report.items.filter((i) => i.category === d.cat && i.risk !== 'protected');
     items.forEach((i) => (el.checked ? S.selection.add(i.id) : S.selection.delete(i.id)));
@@ -301,7 +328,21 @@ const ACTIONS = {
   'toggle-sound': (d, el) => { S.ui.sound = el.checked; setPref(KEY.sound, el.checked ? '1' : '0'); sfx.setEnabled(el.checked); sfx.play('tick'); render(); },
   'toggle-roam': (d, el) => { S.ui.roam = el.checked; setPref(KEY.roam, el.checked ? '1' : '0'); render(); },
   'toggle-motion': (d, el) => { S.ui.motion = el.checked ? 'full' : 'reduced'; setPref(KEY.motion, S.ui.motion); robot.refreshMotion(); render(); },
-  'clear-history': () => { activity.clear(); S.activity = []; S.lastScan = null; toast('Activity log cleared.'); render(); },
+  'clear-history': async () => {
+    try { await api.activityClear(); } catch (e) { toast(`Couldn’t clear the log: ${e?.message || e}`, 'error'); return; }
+    S.activity = []; S.lastScan = null; toast('Activity log cleared.'); render();
+  },
+  'reset-progress': async (d, el) => {
+    // Two clicks: the first arms the button for a few seconds.
+    if (!S.resetArmed) {
+      S.resetArmed = true; render();
+      setTimeout(() => { if (S.resetArmed) { S.resetArmed = false; render(); } }, 4000);
+      return;
+    }
+    S.resetArmed = false;
+    try { await api.progressReset(); } catch (e) { toast(`Couldn’t reset: ${e?.message || e}`, 'error'); return; }
+    S.progress = await activity.loadProgress(); toast('MacBot’s progress was reset. Your activity log is kept.'); render();
+  },
   'reset-onboarding': () => { setPref(KEY.onboarded, '0'); S.onboardStep = 0; go('onboarding'); },
   'robot-preview': (d) => robot.react(d.state),
 };
@@ -336,9 +377,7 @@ async function startScan() {
     const report = await api.scan({ mode: opts.mode, root: opts.root || null, large_file_threshold: opts.threshold || null });
     S.report = report;
     S.volume = { total: report.volume_total, free: report.volume_free, used: report.volume_used };
-    const entry = activity.record(activity.scanSummary(report));
-    S.activity = activity.all();
-    S.lastScan = entry;
+    await refreshActivity();
     // Expand the two biggest selectable groups so results aren't a wall of folders.
     const by = {};
     report.items.filter((i) => i.risk !== 'protected').forEach((i) => { by[i.category] = (by[i.category] || 0) + i.size; });
@@ -376,8 +415,7 @@ async function runPreflight() {
     const verdicts = await api.preflight(req);
     const pass = verdicts.filter((v) => v.would_move).length;
     S.preflight = { verdicts, pass, refused: verdicts.length - pass };
-    activity.record({ type: 'dry-run', pass, refused: verdicts.length - pass });
-    S.activity = activity.all();
+    refreshActivity();
     robot.setState('awaiting');
     if (pass) robot.react('happy'); else robot.react('protected');
   } catch (e) {
@@ -399,8 +437,7 @@ async function runCleanup() {
     // Only now — after the backend has answered — show the outcome.
     S.cleanup = summary;
     S.volume = { ...(S.volume || {}), free: summary.volume_free_after, used: summary.volume_used_after };
-    activity.record(activity.cleanupSummary(summary));
-    S.activity = activity.all();
+    await refreshActivity();
     const moved = new Set(summary.results.filter((r) => r.outcome.outcome === 'moved-to-trash').map((r) => r.item.id));
     if (moved.size) {
       S.report.items = S.report.items.filter((i) => !moved.has(i.id));
@@ -472,6 +509,7 @@ window.addEventListener('unhandledrejection', (e) => {
   if (volume.status === 'fulfilled') S.volume = volume.value;
   if (perms.status === 'fulfilled') { S.permissions = perms.value; S.data.permissions = { status: 'ready', data: perms.value }; }
   if (presets.status === 'fulfilled') S.presets = presets.value;
+  await refreshActivity();
   render();
   if (S.route === 'dashboard') robot.react('greeting');
 })();

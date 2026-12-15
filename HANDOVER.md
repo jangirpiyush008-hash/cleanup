@@ -140,7 +140,7 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 9 | Storage explorer + treemap data + large files + custom roots | ✅ | Phase 9 commit | `storage_explorer`, `large_file_presets`; CustomFolder/ExternalDrive modes now actually scan; dev-Mac probe still to run |
 | 10 | Deletion safety hardening | ✅ | Phase 10 commit | Backend now enforces Protected; fingerprint re-verify (mount/inode/mtime/size/hash); SHA-256 ids. **UAC prompt NOT built — conflicts with "no privilege escalation"; awaiting user decision** |
 | 11 | **UI redesign + robot companion** 🔴 | ✅ | 2026-12-15 | Brand kit, 3D MacBot (Blender → GLB, 10 clips, 10 faces, companion mode), 21 app screens on real IPC, real dry run, single-page website with direct Mac download. See session 14 |
-| 12 | Gamification (SQLite persistence) | ⏳ | | See §6.6 |
+| 12 | Gamification (SQLite persistence) | ✅ | 2026-12-15 | rusqlite (bundled); XP for careful actions, never bytes; levels 1–7; 10 achievements; activity log in SQLite. See session 15 |
 | 13 | Integration / end-to-end wiring | ⏳ | | After 11 lands |
 | 14 | Testing, benchmarking, security review | ⏳ | | |
 | 15 | **Production release** (signing, notarization, installers) | ⏳ | | **Hand back to the originating session for this** — see §10 |
