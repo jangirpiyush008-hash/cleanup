@@ -1,0 +1,117 @@
+# Makes the website's Download button serve the current version.
+#
+# On every push to main (and on v* tags, or by hand from the Actions tab):
+#   1. check  — does release v<version> already have MacCleanup-<version>-universal.dmg?
+#               (<version> comes from src-tauri/tauri.conf.json)
+#   2. dmg    — if not: build the universal DMG on a GitHub-hosted Mac,
+#               ad-hoc signed, and upload it to that release
+#   3. redeploy — push an empty commit to main so the website host rebuilds;
+#               its Docker build downloads that exact file (MAC_URL in the
+#               Dockerfile). Pushes made with the workflow token do not start
+#               workflows again, so this cannot loop.
+#
+# Not notarized yet (no Apple Developer ID, Phase 15): on first launch users
+# right-click the app and choose Open.
+
+name: Release macOS DMG
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mac
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      file: ${{ steps.v.outputs.file }}
+      need: ${{ steps.v.outputs.need }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          FILE="MacCleanup-${VERSION}-universal.dmg"
+          NEED=true
+          if [ "${{ github.event_name }}" != workflow_dispatch ] && \
+             gh release view "v${VERSION}" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$FILE"; then
+            NEED=false
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "need=$NEED" >> "$GITHUB_OUTPUT"
+          echo "v${VERSION}: build needed = ${NEED}"
+
+  dmg:
+    needs: check
+    if: needs.check.outputs.need == 'true'
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: './src-tauri -> target' }
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+
+      - run: npm ci
+
+      - name: Build universal DMG
+        env:
+          APPLE_SIGNING_IDENTITY: '-'   # ad-hoc signature
+        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
+
+      - name: Name it for the website
+        run: |
+          VERSION="${{ needs.check.outputs.version }}"
+          PRODUCT=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          cp "src-tauri/target/universal-apple-darwin/release/bundle/dmg/${PRODUCT}_${VERSION}_universal.dmg" "${{ needs.check.outputs.file }}"
+          shasum -a 256 "${{ needs.check.outputs.file }}" | tee "${{ needs.check.outputs.file }}.sha256"
+
+      - name: Publish to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ needs.check.outputs.version }}"
+          FILE="${{ needs.check.outputs.file }}"
+          if ! gh release view "v${VERSION}" >/dev/null 2>&1; then
+            gh release create "v${VERSION}" --target "$GITHUB_SHA" \
+              --title "Mac Cleaner ${VERSION}" \
+              --notes "Mac Cleaner ${VERSION}. Universal build (Apple Silicon and Intel), macOS 12 or later. Not notarized yet: the first time, right-click the app and choose Open."
+          fi
+          gh release upload "v${VERSION}" "$FILE" "$FILE.sha256" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.check.outputs.file }}
+          path: ${{ needs.check.outputs.file }}
+
+  redeploy:
+    needs: [check, dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - name: Trigger a website rebuild
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "Website: serve Mac Cleaner ${{ needs.check.outputs.version }} DMG"
+          git push origin HEAD:main
