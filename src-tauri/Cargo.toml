@@ -55,4 +55,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# Phase 14: unwind (not abort) so a panic inside an image decoder on a
+# crafted file is caught (near_duplicates::decode_and_hash) instead of
+# killing the app.
+panic = "unwind"

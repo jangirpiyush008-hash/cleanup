@@ -1,11 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability set — allows IPC to our own commands and the opener/dialog plugins.",
+  "description": "Phase 14: least privilege. IPC to our own commands, the folder picker (open only) and Reveal in Finder. No URL opening, no save/message dialogs.",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "opener:default",
-    "dialog:default"
+    "opener:allow-reveal-item-in-dir",
+    "dialog:allow-open"
   ]
 }

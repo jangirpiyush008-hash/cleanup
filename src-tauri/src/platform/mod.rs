@@ -80,7 +80,11 @@ pub fn volume_stats_for(path: &std::path::Path) -> VolumeStats {
 /// Is a named application currently running?
 /// Matches by process name (case-insensitive substring).
 pub fn is_app_running(name: &str) -> bool {
-    let needle = name.to_lowercase();
+    let needle = name.trim().to_lowercase();
+    // Phase 14: an empty or 1-char name would match every process.
+    if needle.chars().count() < 2 {
+        return false;
+    }
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All);
     sys.processes().values().any(|p| {

@@ -296,7 +296,7 @@ export function media(S) {
       <section class="card">
         <div class="card-head card-head--pad"><h3>${title}</h3></div>
         <div class="list">${list.slice(0, 10).map((f) => html`
-          <div class="row item"><div class="item__main"><div class="item__name">${f.file_name}</div><div class="item__path mono">${fmt.shortPath(f.path, home(S), 74)}</div></div>
+          <div class="row item item--media"><div class="item__main"><div class="item__name">${f.file_name}</div><div class="item__path mono">${fmt.shortPath(f.path, home(S), 74)}</div></div>
           <span class="subtle mono">${f.format}</span>${classBadge(f.class)}<span class="item__size num">${fmt.bytes(f.size_bytes)}</span>${revealBtn(f.path, f.file_name)}</div>`)}</div>
       </section>` : '')}`;
 }
@@ -365,7 +365,7 @@ export function appDetail(S) {
     ${a.locations_skipped_permission.length ? skippedNote(a.locations_skipped_permission) : ''}
     <section class="card">
       <div class="card-head card-head--pad"><h3>Locations checked</h3><span class="subtle">${a.locations_inspected.length}</span></div>
-      <div class="list">${a.locations_inspected.map((p) => html`<div class="row item"><div class="item__main"><div class="item__path mono">${fmt.shortPath(p, home(S), 90)}</div></div>${revealBtn(p)}</div>`)}</div>
+      <div class="list">${a.locations_inspected.map((p) => html`<div class="row item item--loc"><div class="item__main"><div class="item__path mono">${fmt.shortPath(p, home(S), 90)}</div></div>${revealBtn(p)}</div>`)}</div>
     </section>
     <div class="note">${raw(icon('info', 'icon icon--sm'))}<div>To remove an app’s caches safely, run a Smart Scan — cache folders show up there with their safety tier. Uninstalling apps isn’t part of Mac Cleaner yet.</div></div>`;
 }

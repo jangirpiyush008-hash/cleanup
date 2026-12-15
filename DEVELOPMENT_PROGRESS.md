@@ -172,6 +172,91 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 17 (2026-12-15) — Phase 14 ✅ Testing, benchmarks, security review
+
+**Test matrix — all green:**
+- Linux `cargo test`: **101 unit + 5 end-to-end, 0 failures.** The two long-standing Linux-only failures are fixed: `browser_data::build_includes_every_known_browser` and `messaging_apps::build_returns_all_profiles` now assert one entry per registry entry on every platform, and the app names only on macOS.
+- `cargo check --lib --tests --examples` is clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`. The Windows check needs the stub `x86_64-w64-mingw32-windres` on `PATH`, alone in its own folder, so that `cc` stays the host compiler.
+- `cargo clippy`: no errors. The warnings are style issues and macOS-only code that looks unused on Linux.
+- `node --check` passes on every app and site module, and `brand:check` reports in sync.
+- Real app under Xvfb: the Media folder picker and "Reveal in Finder" both work under the narrowed permissions; the media report runs on a chosen folder.
+
+**Security review.** An independent read-only review covered every scanner, command, capability, the frontend escaping and the website server. I checked each finding against the code before acting on it.
+
+Fixed:
+- **Image decoding is bounded:**
+  - Similar-photo decodes run on their own 4-thread pool.
+  - The per-decode allocation cap went from 512 MB to 192 MB.
+  - macOS ImageIO refuses sources over 150 MP before decoding (`imageio::MAX_SOURCE_PIXELS`).
+- **A decoder crash no longer kills the app.** The release profile is now `panic = "unwind"`, and `decode_and_hash` wraps each decode in `catch_unwind`, so a crash on one file counts as "couldn't decode".
+- **Info.plist names can't redirect the walk.** `CFBundleIdentifier` and the display name are joined onto `~/Library/...` only if `is_path_component` passes (one plain name; no `/`, `\`, `..` or NUL). A planted `.app` named `../../..` could previously make the inventory size the whole disk.
+- **The Full Disk Access probe no longer opens users' databases.** It used to `File::open` Safari `History.db`, `chat.db` and Mail's `Envelope Index`. It now only *lists* `~/Library/Safari`, `Mail` and `Messages`, which macOS also gates behind Full Disk Access. **Needs a check on a real Mac.**
+- **Content-reading walks (duplicates, similar photos, media):**
+  - They stay on one filesystem.
+  - They never enter `ProtectedPaths::is_content_off_limits`: mail, messages, keychains, cookies, Safari, contacts and calendars, `.ssh`/`.gnupg`/`.aws`, WhatsApp. This holds even when the user picks `~` as the folder; an e2e test proves `.ssh` is skipped.
+  - The duplicates minimum size is clamped to at least 64 KB.
+- **Symlinked roots:** the WhatsApp, browser and messaging sizing uses `lstat`, skips a symlinked root and stays on one filesystem.
+- **Temporary files:**
+  - The scanner used to offer the whole temp folder as one Safe item: `/tmp` itself on Linux, `%TEMP%` on Windows.
+  - It now offers only entries untouched for more than 7 days and at least 1 MB (largest 200).
+  - `ProtectedPaths` now refuses to delete any temp folder itself.
+- **Plugin permissions follow least privilege:** `opener:allow-reveal-item-in-dir` and `dialog:allow-open` replace `opener:default` and `dialog:default`, so URL opening and save/message dialogs are gone.
+- `is_app_running` ignores names shorter than 2 characters; `""` used to match every process.
+- **Website server (`landing/server.js`):**
+  - Streams files instead of reading whole files into memory: four parallel 120 MB downloads used ~90 MB of memory.
+  - Serves only `index.html`, `assets/`, `brand/` and `downloads/`. `/server.js` and dotfiles were downloadable before and now return 404.
+  - Strict root check (`ROOT + sep`).
+  - Returns 400 on bad encoding or a NUL byte, and 405 on non-GET/HEAD.
+  - Sends security headers: CSP, HSTS, `X-Frame-Options`, `Permissions-Policy`. The CSP needs `'wasm-unsafe-eval'` because the 3D model's decoder is WebAssembly; Playwright confirms the robot renders with no CSP errors.
+- **UI:** media and "locations inspected" rows had no checkbox column but still used the checkbox grid, so long names overlapped the format label. They now have their own columns, and names wrap.
+
+**Not changed, needs the user's decision:**
+- `tauri.conf.json`: `"csp": null`, `withGlobalTauri: true`, `hardenedRuntime: false` (HANDOVER says ask first).
+- Unknown `~/Library/Caches/*` folders of 50 MB or more, and `~/Library/Logs`, are SafeToClean.
+- On macOS, `$TMPDIR` is under `/var/folders`, outside home, so the delete step refuses temp items there.
+
+**Informational:** `reqwest`/`hyper` appear in `Cargo.lock` through `tauri` itself. No TLS crate and no app call site. The landing Dockerfile downloads installers without a checksum.
+
+**Benchmarks** (`examples/bench.rs` + `scripts/bench.sh`):
+- Each operation runs in its own process.
+- Cold = `drop_caches` first. Note that this VM's disk is cached by its host, so real first-run Mac numbers will be slower.
+- Warm = median of 3.
+- Release build, 4 cores.
+
+Synthetic home: 620 MB, 20,765 files, 40 planted duplicate pairs. The generated pictures are too alike to measure similar-photo accuracy (299 of 300 group), so that row is timing only; accuracy is covered by the Phase 8b unit tests.
+
+| Operation | Cold (ms) | Warm median (ms) | Peak RSS (MB) | Found | Files | Bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| scan-quick | 12.5 | 0.7 | 3.6 | 1 | 1 | 15728640 |
+| scan-deep | 12.3 | 1.5 | 3.5 | 1 | 21 | 28835840 |
+| scan-folder | 274.7 | 39.0 | 3.5 | 5 | 0 | 0 |
+| storage | 315.3 | 68.5 | 9.5 | 6 | 20765 | 640966656 |
+| duplicates | 787.4 | 321.8 | 3.8 | 40 | 205 | 104857600 |
+| near | 695.9 | 266.4 | 6.8 | 22 | 300 | 300 |
+| media | 352.2 | 120.0 | 3.3 | 0 | 305 | 234581385 |
+| apps | 0.6 | 0.0 | 3.0 | 0 | 0 | 0 |
+| browsers | 0.2 | 0.0 | 3.0 | 0 | 0 | 0 |
+| messaging | 0.2 | 0.0 | 2.9 | 0 | 0 | 0 |
+| whatsapp | 39.0 | 4.2 | 3.9 | 0 | 0 | 0 |
+
+Real container home (3 GB, ~45k files, mostly toolchains):
+
+| Operation | Cold (ms) | Warm median (ms) | Peak RSS (MB) | Found | Files | Bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| scan-quick | 515.4 | 6.3 | 3.5 | 1 | 1 | 142415743 |
+| scan-deep | 105.0 | 7.0 | 3.6 | 1 | 4 | 144000852 |
+| scan-folder | 2636.3 | 126.5 | 3.7 | 29 | 0 | 0 |
+| storage | 928.5 | 134.7 | 4.1 | 13 | 45360 | 2936233984 |
+| duplicates | 1370.4 | 347.0 | 4.0 | 2 | 231 | 5945418 |
+| near | 1028.7 | 388.3 | 20.4 | 2 | 12 | 12 |
+| media | 969.6 | 276.3 | 3.4 | 0 | 29 | 3859905 |
+
+Takeaways:
+- The main scan finishes in ~0.1–0.5 s cold and under 10 ms warm.
+- The slowest step is the folder-wide large-file walk (2.6 s cold over 45k files).
+- Peak memory never exceeded 21 MB.
+- The cache effect is 5–80×, so a persistent hash cache (deferred since Phase 8) would only help duplicates on repeat runs. Not needed yet.
+
 ### Session 16 (2026-12-15) — Phase 13 ✅ Integration / end-to-end wiring
 
 **Every report screen can be stopped.** Before this, only the main scan and the storage map could be cancelled; duplicates, similar photos, media, apps, WhatsApp, messaging and browsers each made a private cancel flag nobody could reach. The storage map also shared the main scan's `current_cancel` slot and cleared it when it finished, which could orphan a running scan's Stop button.

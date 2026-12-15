@@ -179,17 +179,18 @@ fn probe_macos() -> PermissionReport {
     }
 }
 
-/// FDA probe. Try to open known-FDA-gated files; interpret EACCES as
-/// Denied and successful open as Granted. If every candidate is missing,
-/// report Unknown (user may have no Safari history, no Mail setup, etc.).
+/// FDA probe. Phase 14: list (never open) folders that macOS only lets an
+/// app list with Full Disk Access. EPERM/EACCES → Denied, a listing →
+/// Granted. No database or mail file is ever opened. If none of the
+/// folders exist (no Safari history, no Mail…), report Unknown.
 #[cfg(target_os = "macos")]
 fn probe_full_disk_access_macos() -> PermissionStatus {
     let home = crate::platform::home();
     // Order matters — most-likely-present first.
     let candidates: [std::path::PathBuf; 4] = [
-        home.join("Library/Safari/History.db"),
-        home.join("Library/Mail/V10/MailData/Envelope Index"),
-        home.join("Library/Messages/chat.db"),
+        home.join("Library/Safari"),
+        home.join("Library/Mail"),
+        home.join("Library/Messages"),
         home.join("Library/Application Support/MobileSync/Backup"),
     ];
 
@@ -197,7 +198,7 @@ fn probe_full_disk_access_macos() -> PermissionStatus {
         if !c.exists() {
             continue; // Not present — can't test with this one.
         }
-        match std::fs::File::open(&c) {
+        match std::fs::read_dir(&c) {
             Ok(_) => return PermissionStatus::Granted,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 return PermissionStatus::Denied

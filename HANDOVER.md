@@ -142,7 +142,7 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 11 | **UI redesign + robot companion** 🔴 | ✅ | 2026-12-15 | Brand kit, 3D MacBot (Blender → GLB, 10 clips, 10 faces, companion mode), 21 app screens on real IPC, real dry run, single-page website with direct Mac download. See session 14 |
 | 12 | Gamification (SQLite persistence) | ✅ | 2026-12-15 | rusqlite (bundled); XP for careful actions, never bytes; levels 1–7; 10 achievements; activity log in SQLite. See session 15 |
 | 13 | Integration / end-to-end wiring | ✅ | 2026-12-15 | Every report screen stoppable (task registry + Stop/Start again); Try again fixed; custom folders for duplicates/media; Tauri-free `scan_blocking`; `tests/e2e.rs` scan → dry run → Trash in a sandboxed home. See session 16 |
-| 14 | Testing, benchmarking, security review | ⏳ | | |
+| 14 | Testing, benchmarking, security review | ✅ | 2026-12-15 | 101 unit + 5 e2e green (Linux), mac/win type-check clean; security review fixes (bounded decoding, no DB opens, off-limits content, temp roots, least-privilege capabilities, hardened site server); cold/warm benchmarks via `scripts/bench.sh`. Open: app CSP in tauri.conf.json. See session 17 |
 | 15 | **Production release** (signing, notarization, installers) | ⏳ | | **Hand back to the originating session for this** — see §10 |
 
 ---
@@ -252,7 +252,7 @@ Wire everything together, run the full extended test matrix, benchmark on cold v
 ```
 $ cd src-tauri && cargo test --lib
 ...
-test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 101 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out   (Phase 14, Linux; plus `cargo test --test e2e`: 5 passed)
 ```
 
 If your changes drop this number, you've broken something. Fix before committing. Growing the number is expected per phase.

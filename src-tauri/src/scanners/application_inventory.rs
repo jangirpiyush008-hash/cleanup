@@ -138,6 +138,16 @@ fn build_application_record(
     })
 }
 
+/// True when `s` is exactly one ordinary path component: non-empty, not
+/// "." or "..", no separators or NUL, at most 255 bytes.
+pub(crate) fn is_path_component(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 255
+        && s != "."
+        && s != ".."
+        && !s.contains(['/', '\\', '\0'])
+}
+
 #[cfg(target_os = "macos")]
 #[derive(Default, Debug)]
 struct InfoPlist {
@@ -180,11 +190,16 @@ fn measure_app_data(
     let mut skipped = Vec::new();
     let mut footprint = AppDataFootprint::default();
 
+    // Phase 14: both names come from the app's own Info.plist, which anyone
+    // can write. Only a single plain folder name may be joined onto a
+    // Library path — "/", "..", "a/b" would point the walk elsewhere.
+    let bundle_id = bundle_id.filter(|b| is_path_component(b));
+
     // For each location, try bundle_id first, then display_name.
     let keys: Vec<String> = bundle_id
         .iter()
         .map(|s| s.to_string())
-        .chain(std::iter::once(display_name.to_string()))
+        .chain(std::iter::once(display_name.to_string()).filter(|d| is_path_component(d)))
         .collect();
 
     // ~/Library/Application Support/{bundle_id | display_name}
@@ -328,6 +343,17 @@ fn sum_matching_dirs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_folder_names_are_path_components() {
+        for ok in ["com.tinyspeck.slackmacgap", "Slack", "Foo: Bar", ".hidden-ok"] {
+            assert!(is_path_component(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", "/", "../../..", "a/b", "a\\b", "x\0y"] {
+            assert!(!is_path_component(bad), "{bad:?}");
+        }
+        assert!(!is_path_component(&"a".repeat(256)));
+    }
 
     #[test]
     fn build_returns_coverage() {

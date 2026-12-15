@@ -293,6 +293,10 @@ body[data-route='onboarding'] .view { max-width: 980px; min-height: 100vh; align
 .item__icon { color: var(--text-3); display: grid; place-items: center; }
 .item--review { grid-template-columns: 22px minmax(0, 1fr) 76px 28px; }
 .list .item:not(:has(.btn)) { grid-template-columns: minmax(0, 1fr) auto; }
+/* Phase 14: media rows have no checkbox column. */
+.list .item.item--media { grid-template-columns: minmax(0, 1fr) auto auto 76px 28px; }
+.list .item.item--loc { grid-template-columns: minmax(0, 1fr) 28px; }
+.item__name { overflow-wrap: anywhere; }
 
 .protected-card__lead { padding: var(--space-3) var(--space-4) 0; font-size: var(--text-xs); }
 .skipped summary { padding: var(--space-3) var(--space-4); cursor: pointer; display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); }

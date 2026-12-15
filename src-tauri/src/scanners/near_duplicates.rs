@@ -140,11 +140,22 @@ fn finish(img: &image::DynamicImage, w: u32, h: u32) -> Decoded {
     Decoded::Ok { w, h, hash }
 }
 
+/// Per-decode allocation cap for the pure-Rust decoders.
+pub const MAX_DECODE_ALLOC: u64 = 192 * 1024 * 1024;
+/// Most images decoded at the same time, whatever the core count, so peak
+/// memory stays bounded (≈ DECODE_THREADS × MAX_DECODE_ALLOC worst case).
+pub const DECODE_THREADS: usize = 4;
+
 fn decode_and_hash(path: &Path, format: &str) -> Decoded {
-    if NATIVE_ONLY.contains(&format) {
-        return decode_native(path);
-    }
-    decode_rust(path)
+    // Phase 14: a decoder bug on one crafted file must not take the app
+    // down — treat a panic as "couldn't decode" and move on.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if NATIVE_ONLY.contains(&format) {
+            return decode_native(path);
+        }
+        decode_rust(path)
+    }))
+    .unwrap_or(Decoded::Failed)
 }
 
 #[cfg(target_os = "macos")]
@@ -165,7 +176,9 @@ fn decode_rust(path: &Path) -> Decoded {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(20_000);
     limits.max_image_height = Some(20_000);
-    limits.max_alloc = Some(512 * 1024 * 1024);
+    // Phase 14: 192 MB per decode (a 48 MP RGB8 photo is ~144 MB) and at
+    // most DECODE_THREADS decodes at once — see `build_with`.
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
     let mut reader = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => r,
         Err(_) => return Decoded::Failed,
@@ -226,7 +239,13 @@ fn collect(
         }
     }
 
-    let mut it = walkdir::WalkDir::new(&root.path).follow_links(false).into_iter();
+    // Phase 14: stay on one disk and never read inside mail, messages,
+    // keychains or credential folders, even under a user-chosen root.
+    let mut it = walkdir::WalkDir::new(&root.path)
+        .follow_links(false)
+        .same_file_system(true)
+        .into_iter()
+        .filter_entry(|e| !crate::safety::protected_paths::ProtectedPaths::is_content_off_limits(e.path()));
     loop {
         if ctx.is_cancelled() {
             report.status = "cancelled".into();
@@ -347,17 +366,25 @@ pub fn build_with(ctx: &ScanContext, roots: &[NearRoot], opts: &NearOptions) -> 
         .collect();
     ctx.emit_progress(SCANNER_NAME, 0, false);
 
-    // Decode + hash in parallel.
-    let results: Vec<(usize, Decoded)> = cands
-        .par_iter()
-        .enumerate()
-        .map(|(i, c)| {
-            if ctx.is_cancelled() {
-                return (i, Decoded::Failed);
-            }
-            (i, decode_and_hash(&c.path, c.format))
-        })
-        .collect();
+    // Decode + hash in parallel, on a small dedicated pool so memory stays
+    // bounded on many-core machines.
+    let threads = DECODE_THREADS.min(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    let work = || -> Vec<(usize, Decoded)> {
+        cands
+            .par_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if ctx.is_cancelled() {
+                    return (i, Decoded::Failed);
+                }
+                (i, decode_and_hash(&c.path, c.format))
+            })
+            .collect()
+    };
+    let results = match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+        Ok(pool) => pool.install(work),
+        Err(_) => work(),
+    };
 
     let mut hashed: Vec<Hashed> = Vec::new();
     for (idx, d) in results {

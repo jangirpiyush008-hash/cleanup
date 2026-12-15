@@ -632,6 +632,8 @@ pub async fn duplicate_report(
 ) -> Result<crate::models::DuplicateReport, String> {
     use crate::scanners::duplicates::{build, build_with, DupOptions, DupRoot, DEFAULT_MIN_SIZE};
     let root = report_root(root.as_deref())?;
+    // Phase 14: never below 64 KB — tiny files are noise and cost a hash each.
+    let min_size_bytes = min_size_bytes.map(|m| m.max(64 * 1024));
     run_report(&state, "duplicates", move |cancel| {
         let ctx = report_ctx(cancel);
         match root {

@@ -175,5 +175,22 @@ fn quick_scan_dry_run_and_trash_in_sandboxed_home() {
         fs::read_dir(&trashed).map(|d| d.count() > 0).unwrap_or(false),
         "the item is in the sandbox Trash, not deleted"
     );
+
+    // Phase 14: a duplicate scan of the whole home never reads inside
+    // credential folders, even though they hold identical files.
+    use maccleanup_lib::scanners::duplicates::{build_with, DupOptions, DupRoot};
+    let key = vec![3u8; 2 * 1024 * 1024];
+    for p in [".ssh/id_a", ".ssh/id_b", "Downloads/a.bin", "Downloads/b.bin"] {
+        fs::create_dir_all(home.join(p).parent().unwrap()).unwrap();
+        fs::write(home.join(p), &key).unwrap();
+    }
+    let r = build_with(
+        &ctx(ScanMode::Deep, None),
+        &[DupRoot { label: "home".into(), path: home.clone() }],
+        &DupOptions::default(),
+    );
+    let paths: Vec<&str> = r.groups.iter().flat_map(|g| g.files.iter().map(|f| f.path.as_str())).collect();
+    assert!(paths.iter().any(|p| p.ends_with("Downloads/a.bin")), "{:?}", paths);
+    assert!(!paths.iter().any(|p| p.contains("/.ssh/")), "credential folder was read: {:?}", paths);
     let _ = fs::remove_dir_all(&home);
 }

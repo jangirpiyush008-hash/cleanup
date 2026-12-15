@@ -140,7 +140,13 @@ fn collect(
         }
     }
 
-    let mut it = walkdir::WalkDir::new(&root.path).follow_links(false).into_iter();
+    // Phase 14: stay on one disk and never read inside mail, messages,
+    // keychains or credential folders, even under a user-chosen root.
+    let mut it = walkdir::WalkDir::new(&root.path)
+        .follow_links(false)
+        .same_file_system(true)
+        .into_iter()
+        .filter_entry(|e| !crate::safety::protected_paths::ProtectedPaths::is_content_off_limits(e.path()));
     loop {
         if ctx.is_cancelled() {
             report.status = "cancelled".into();

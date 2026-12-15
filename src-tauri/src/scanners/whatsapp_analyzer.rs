@@ -376,10 +376,15 @@ fn stat_single_file(
 }
 
 fn size_and_count(path: &Path) -> (u64, u64) {
-    let md = match std::fs::metadata(path) {
+    // Phase 14: lstat — a symlinked folder is not followed (it could
+    // point at a whole other volume).
+    let md = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(_) => return (0, 0),
     };
+    if md.file_type().is_symlink() {
+        return (0, 0);
+    }
     if md.is_file() {
         return (md.len(), 1);
     }
@@ -387,6 +392,8 @@ fn size_and_count(path: &Path) -> (u64, u64) {
     let mut total_files: u64 = 0;
     for entry in walkdir::WalkDir::new(path)
         .follow_links(false)
+        .follow_root_links(false)
+        .same_file_system(true)
         .into_iter()
         .filter_map(Result::ok)
     {

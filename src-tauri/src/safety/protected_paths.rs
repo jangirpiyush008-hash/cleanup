@@ -112,6 +112,12 @@ impl ProtectedPaths {
             // specific sub-caches here (Docker, VS Code, iOS backups, etc.).
         }
 
+        // 3b. Phase 14: a temp folder itself is never deleted, only the
+        //     entries inside it (other apps hold the folder open).
+        if is_temp_root(&canon) {
+            return Verdict::Blocked("Refusing to delete the temporary folder itself.".into());
+        }
+
         // 4. Home directory itself.
         if canon == home {
             return Verdict::Blocked("The home directory itself is protected.".into());
@@ -134,6 +140,45 @@ impl ProtectedPaths {
             return false;
         };
         is_within(&canon, &Self::home()) || is_within_any_temp(&canon)
+    }
+
+    /// Phase 14: may a content-reading scanner (duplicate hashing, image
+    /// decoding, media sizing) look inside this path? False for mail,
+    /// messages, keychains, cookies, credentials and chat stores — even when
+    /// the user points a scan at a folder that contains them.
+    pub fn is_content_off_limits<P: AsRef<Path>>(path: P) -> bool {
+        let p = normalize(path);
+        let home = Self::home();
+        Self::content_off_limits().iter().any(|rel| is_within(&p, &home.join(rel)))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn content_off_limits() -> &'static [&'static str] {
+        &[
+            "Library/Mail", "Library/Messages", "Library/Keychains",
+            "Library/Passwords", "Library/Cookies", "Library/Safari",
+            "Library/Reminders", "Library/Calendars", "Library/AddressBook",
+            "Library/Sync Services", "Library/Accounts",
+            ".ssh", ".gnupg", ".aws",
+            "Library/Group Containers/group.net.whatsapp.WhatsApp.shared",
+            "Library/Containers/net.whatsapp.WhatsApp",
+        ]
+    }
+    #[cfg(target_os = "windows")]
+    fn content_off_limits() -> &'static [&'static str] {
+        &[
+            "AppData\\Roaming\\Microsoft\\Windows\\Cookies",
+            "AppData\\Roaming\\Microsoft\\Credentials",
+            "AppData\\Roaming\\Microsoft\\Protect",
+            "AppData\\Roaming\\Microsoft\\Outlook",
+            "AppData\\Roaming\\Mozilla\\Firefox\\Profiles",
+            "AppData\\Roaming\\Signal",
+            ".ssh", ".gnupg", ".aws",
+        ]
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    fn content_off_limits() -> &'static [&'static str] {
+        &[".ssh", ".gnupg", ".aws", ".password-store", ".mozilla", ".thunderbird"]
     }
 
     #[cfg(target_os = "macos")]
@@ -269,6 +314,20 @@ fn is_ancestor_of(haystack: &Path, container: &Path) -> bool {
     c.starts_with(&h)
 }
 
+/// Phase 14: the temp folders themselves (system and this user's).
+fn is_temp_root(canon: &Path) -> bool {
+    #[cfg(unix)]
+    let fixed = ["/tmp", "/private/tmp", "/var/tmp"];
+    #[cfg(windows)]
+    let fixed = ["C:\\Windows\\Temp"];
+    if fixed.iter().any(|t| normalize(canon) == normalize(t)) {
+        return true;
+    }
+    let user = std::env::temp_dir();
+    let user = std::fs::canonicalize(&user).unwrap_or(user);
+    normalize(canon) == normalize(&user)
+}
+
 fn is_within_any_temp(path: &Path) -> bool {
     #[cfg(unix)]
     let temps = ["/tmp", "/private/tmp", "/var/tmp"];
@@ -285,6 +344,25 @@ fn is_within_any_temp(path: &Path) -> bool {
 // ─── Tests ────────────────────────────────────────────────────────
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn temp_folder_itself_is_never_deletable() {
+        let t = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        assert!(matches!(ProtectedPaths::is_allowed_for_deletion(&t), Verdict::Blocked(_)));
+        #[cfg(unix)]
+        assert!(matches!(ProtectedPaths::is_allowed_for_deletion("/tmp"), Verdict::Blocked(_)));
+    }
+
+    #[test]
+    fn content_off_limits_covers_credentials_not_user_files() {
+        let home = ProtectedPaths::home();
+        assert!(ProtectedPaths::is_content_off_limits(home.join(".ssh")));
+        assert!(ProtectedPaths::is_content_off_limits(home.join(".ssh/id_ed25519")));
+        assert!(ProtectedPaths::is_content_off_limits(home.join(".gnupg/x/../pubring.kbx")));
+        assert!(!ProtectedPaths::is_content_off_limits(home.join("Downloads/a.zip")));
+        assert!(!ProtectedPaths::is_content_off_limits(home.join(".sshx")));
+        assert!(!ProtectedPaths::is_content_off_limits(&home));
+    }
+
     use super::*;
 
     fn expect_blocked(p: &str) {

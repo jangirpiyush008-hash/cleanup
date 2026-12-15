@@ -155,6 +155,10 @@ pub struct Thumbnail {
 
 /// Decode `path` with ImageIO into a thumbnail whose longest side is at most
 /// `max_px`. Returns None for anything ImageIO can't read.
+/// Largest source image ImageIO is asked to decode (150 megapixels —
+/// above every current camera, far below a decompression bomb).
+pub const MAX_SOURCE_PIXELS: i64 = 150_000_000;
+
 pub fn thumbnail(path: &Path, max_px: u32) -> Option<Thumbnail> {
     let bytes = path.as_os_str().as_bytes();
     unsafe {
@@ -191,7 +195,10 @@ pub fn thumbnail(path: &Path, max_px: u32) -> Option<Thumbnail> {
         let props = Owned::new(CGImageSourceCopyPropertiesAtIndex(src.0, 0, std::ptr::null()), CFRelease)?;
         let pw = number_i64(props.0, kCGImagePropertyPixelWidth)?;
         let ph = number_i64(props.0, kCGImagePropertyPixelHeight)?;
-        if pw <= 0 || ph <= 0 {
+        // Phase 14: refuse absurd sources before ImageIO decodes anything.
+        // RAW/HEIC are fully decoded to build the thumbnail, so a crafted
+        // 60 000 × 60 000 header would otherwise allocate gigabytes.
+        if pw <= 0 || ph <= 0 || pw.saturating_mul(ph) > MAX_SOURCE_PIXELS {
             return None;
         }
         let orient = number_i64(props.0, kCGImagePropertyOrientation).unwrap_or(1);
