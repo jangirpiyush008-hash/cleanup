@@ -32,7 +32,10 @@ document.querySelectorAll('[data-logo]').forEach((el) => { el.innerHTML = logoMa
     if (r.ok) files = (await r.json()).files || [];
   } catch { /* offline preview: keep the GitHub Releases links */ }
 
-  const dmg = files.find((f) => f.name.toLowerCase().endsWith('.dmg'));
+  // Same choice as the server's /download/mac: the newest .dmg by name.
+  const dmg = files
+    .filter((f) => f.name.toLowerCase().endsWith('.dmg'))
+    .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))[0];
   // Buttons always point at /download/mac, which streams the installer from
   // this site. The manifest only adds the version and size.
   if (!dmg) {
@@ -46,6 +49,10 @@ document.querySelectorAll('[data-logo]').forEach((el) => { el.innerHTML = logoMa
     el.textContent = [version && `v${version}`, mb, 'macOS 12 or later', 'Apple Silicon & Intel'].filter(Boolean).join(' · ');
   });
   if (version) document.querySelectorAll('[data-download-version]').forEach((el) => { el.textContent = `v${version}`; });
+  // The "coming soon" strip only makes sense while the bundled installer is
+  // still the pre-3.0 build (the Docker build falls back to it until the 3.0
+  // DMG is uploaded). Once a 3.x DMG is served, the page matches the app.
+  if (version && Number(version.split('.')[0]) >= 3) document.querySelectorAll('[data-release-status]').forEach((el) => { el.hidden = true; });
 })();
 
 // ─── Screenshot tabs ──────────────────────────────────────────────

@@ -1,10 +1,10 @@
 [package]
 name = "maccleanup"
-version = "0.2.0"
+version = "3.0.0"
 description = "Safe local disk cleanup for Mac and Windows"
 authors = ["StackPicks"]
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.77.2"
 
 [lib]
 name = "maccleanup_lib"

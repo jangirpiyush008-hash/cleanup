@@ -127,12 +127,13 @@ Expect `skipped-permission` / TCC prompts for Desktop, Documents and Downloads u
 - [ ] Turn on `bundle.macOS.hardenedRuntime` in `tauri.conf.json` (currently `false`; notarization requires it). Re-test after: ImageIO FFI and WKWebView WebAssembly should not need extra entitlements, but confirm.
 - [ ] Windows code-signing certificate (or deferred to self-signed for v1). Windows stays "coming soon" on the site until a build is ready.
 - [ ] GitHub Actions secrets configured for the build.yml workflow. The workflow is still a template in `ci-templates/build.yml`: the earlier push token lacked the `workflow` scope, so it was never moved to `.github/workflows/`. It has no signing or notarization steps yet.
-- [ ] Bumped version in package.json + Cargo.toml + tauri.conf.json + README (all `0.2.0` today; 3.0 suggests `3.0.0`). Bump `rust-version` to ≥ 1.77.2 at the same time.
+- [x] Bumped version to `3.0.0` in package.json, package-lock.json, Cargo.toml/Cargo.lock and tauri.conf.json; `rust-version` set to 1.77.2 (README updated to match).
 - [ ] Updated README.md with the new feature set (README still describes v0.2.0)
 - [ ] Draft release notes. Start from the phase list above.
 - [ ] **Website when the release ships:**
-  - Remove the "Coming soon… Today's download is early-access v0.2.0" status strip in `landing/index.html`.
-  - Make sure the Docker build fetches the new `.dmg` into `landing/downloads/`. `/download/mac` serves the newest `.dmg`; with none present it returns a 503 page.
+  - [x] The "Coming soon… early-access v0.2.0" strip now hides itself once the site serves a 3.x DMG (`site.js`), so it needs no edit at release.
+  - [x] The Dockerfile fetches `v3.0.0/MacCleanup-3.0.0-universal.dmg` and falls back to the v0.2.0 DMG until that is uploaded. `/download/mac` serves the newest `.dmg`; with none present it returns a 503 page.
+  - [ ] On the Mac: `scripts/release-mac.sh --publish` (builds the universal DMG, names it `MacCleanup-3.0.0-universal.dmg`, creates release `v3.0.0`), then redeploy the website.
   - The Dockerfile downloads installers without a checksum check, so pin SHA-256 hashes.
 - [ ] Run everything in "Dev-Mac live-probe snapshot" above first.
 

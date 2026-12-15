@@ -19,12 +19,20 @@ COPY landing ./landing
 # landed in landing/downloads/, so the corresponding button on the site
 # lights up automatically the moment the file is present.
 
-ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-0.2.0-universal.dmg
+# Mac: the newest release first. Until that DMG is uploaded to its GitHub
+# release, the previous one is bundled instead so the site never loses its
+# download. The page reads the version from the file name and only drops
+# its "coming soon" banner once a 3.x installer is actually served.
+ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v3.0.0/MacCleanup-3.0.0-universal.dmg
+ARG MAC_FALLBACK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-0.2.0-universal.dmg
 ARG WIN_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-x64-setup.exe
 ARG APK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-universal.apk
 
 RUN mkdir -p landing/downloads && \
-    ( curl -fsSL "$MAC_URL" -o "landing/downloads/$(basename "$MAC_URL")" && echo "✓ Mac"        ) || echo "· Mac asset not yet published" && \
+    ( curl -fsSL "$MAC_URL" -o "landing/downloads/$(basename "$MAC_URL")" && echo "✓ Mac" ) || \
+    ( rm -f "landing/downloads/$(basename "$MAC_URL")"; \
+      curl -fsSL "$MAC_FALLBACK_URL" -o "landing/downloads/$(basename "$MAC_FALLBACK_URL")" && echo "✓ Mac (fallback: previous release)" ) || \
+    ( rm -f "landing/downloads/$(basename "$MAC_FALLBACK_URL")"; echo "· Mac asset not yet published" ) && \
     ( curl -fsSL "$WIN_URL" -o "landing/downloads/$(basename "$WIN_URL")" && echo "✓ Windows"    ) || echo "· Windows asset not yet published" && \
     ( curl -fsSL "$APK_URL" -o "landing/downloads/$(basename "$APK_URL")" && echo "✓ Android"    ) || echo "· Android asset not yet published" && \
     ls -lh landing/downloads/

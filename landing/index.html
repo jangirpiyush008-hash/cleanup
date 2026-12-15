@@ -54,8 +54,8 @@
       </div>
     </section>
 
-    <!-- Release status: honest about what the download is today -->
-    <section class="status" aria-label="Release status">
+    <!-- Release status: shown while the served download is older than 3.0; site.js hides it once a 3.x DMG is served -->
+    <section class="status" aria-label="Release status" data-release-status>
       <div class="wrap status__inner">
         <span class="badge badge--accent">Coming soon</span>
         <p>The redesigned <b>Mac Cleaner 3.0</b> shown on this page is in final testing. Today’s download is early-access <b data-download-version>v0.2.0</b> with the same safety rules and an older look.</p>

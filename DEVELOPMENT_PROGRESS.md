@@ -172,6 +172,22 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 17c (2026-12-15) — Release 3.0.0 prepared (build pending on a Mac)
+
+- Why: the website still served the v0.2.0 DMG (old UI, old icon). None of the 3.0 work had ever been packaged.
+- Version `3.0.0` in package.json, package-lock.json, Cargo.toml/lock and tauri.conf.json; `rust-version` 1.77.2.
+- `scripts/release-mac.sh` (macOS only):
+  - Builds the universal DMG.
+  - Copies it to `dist/MacCleanup-<version>-universal.dmg` and prints its SHA-256.
+  - `--publish` creates GitHub release `v<version>` with the DMG.
+- `Dockerfile`: `MAC_URL` points to the v3.0.0 DMG with a v0.2.0 fallback. A partial file is removed if a download fails. Checked with a stub curl: 3.0 present, 3.0 missing, both missing.
+- Website:
+  - Fix: `site.js` now labels the download with the newest DMG, the same choice `/download/mac` makes. Before, it used whichever file the directory listed first.
+  - The "coming soon" strip hides itself once a 3.x DMG is served.
+  - Checked in Chromium with no DMG, only 0.2.0, both, and only 3.0.0.
+- Tests: `cargo test` 101 lib + 5 e2e passed.
+- Still to do on the Mac: run `scripts/release-mac.sh --publish`, then redeploy the website. Signing and notarization remain Phase 15.
+
 ### Session 17b (2026-12-15) — App icon ✅ MacBot icon replaces the old one
 
 - The old maroon/pink icon is replaced by MacBot: a white robot bust (happy amber eyes, "M" chest badge) on a brand-amber tile.
