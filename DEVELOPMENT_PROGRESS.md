@@ -172,6 +172,42 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 14 (2026-12-15) — Phase 11 ✅ Brand, MacBot, app + website redesign
+
+**Shared brand kit (`brand/`, synced to `src/brand` + `landing/brand` by `npm run brand:sync`; `brand:check` fails on drift):**
+- `tokens.css` — palette (ivory / warm charcoal / amber #FF8A00, glow #FFC67A, screen #0B0B0F), type, spacing, radii, motion, z-index; dark default, `[data-theme=light]`, `prefers-color-scheme`, reduced motion → 0ms.
+- `components.css` — buttons, cards, badges (safe / review / protected always with a label), fields, switch, segmented control, meter, list rows, modal, toast, empty states.
+- `icons.js` — ~55 original 24px stroke icons + logo mark (no emoji as icons).
+- Fonts: Geist + Geist Mono variable woff2 bundled locally (OFL). Google Fonts removed from the website too.
+
+**MacBot (3D, real model):**
+- `design/robot/build_macbot.py` builds the model in Blender (separate parts: shell, visor, ears, antenna, chest badge, arms, hands, thruster) → `design/robot/macbot.blend` → `brand/robot/macbot.glb` (359 KB, meshopt). `design/robot/build.sh` is the full pipeline.
+- 10 animation clips baked in the GLB: idle float, wave, scan, inspect, think, discover (duplicates), cleanup, celebrate, protect (warning), sleep.
+- 10 visor expressions drawn live (`brand/robot/faces.js`): happy, excited, focused, scanning, thinking, surprised, success, warning, error, sleeping; PNG renders in `design/robot/textures/`.
+- `brand/robot/robot.js` — Three.js component: state map, event map, pointer-follow head, dozes after idle, pauses off-screen/hidden, reduced motion respected, **poster fallback when WebGL is unavailable** (fixed this session: it pointed at a missing .png).
+- Event mapping (app): app start → greeting; scan started → scanning; items found → discovering; large files → inspecting; duplicates → surprised; WhatsApp/protected → protect pose; review → thinking; cleanup running → cleaning; **celebrate only after the backend returns moved > 0**; failure → error; idle 2 min → sleeping.
+- **Companion mode (user request):** in the app MacBot flies around the whole window while the app is busy (scan, cleanup, loading) and rests small in the top-right titlebar corner when idle. Click-through; Settings switch "MacBot roams while it works"; off with reduced motion. On the website the same robot flies to whatever you hover and reacts (download → wave, features → inspect, safety → protect pose, screenshots → excited, steps/FAQ → thinking); docks in hero + download; on phones it stays in its docks.
+
+**Desktop app (`src/`) — rebuilt, vanilla JS (no framework):** `index.html`, `app.css`, `main.js`, `lib/` (html, fmt, ipc, activity, robot-host, sfx), `views/` (shell, home, scan, data, system). 21 screens: onboarding, dashboard, scan setup, live progress, results, review/confirm, cleaning, done, installed apps, app detail, WhatsApp, messaging, browsers, photos & media, duplicates (exact + similar), storage map (treemap + table), large files, developer, permissions, scan coverage, activity history, settings, MacBot profile (levels/achievements). All numbers come from IPC; no mock data.
+- Backend: new `cleanup_preflight` command — a **real dry run** (resolves items like `cleanup`, runs `DeletionEngine::preflight`, never touches files) + test.
+- Activity history is summaries only (no paths) in localStorage until the Phase 12 SQLite store. Sounds off by default.
+
+**Website (`landing/`) — per user: information + download only; everything else is in the app.** Single page: hero (real app screenshot + live MacBot), release-status strip (3.0 shown, today's download is v0.2.0), real screenshots (results / dry run / storage map), features, safety & privacy (supported claims only), 5 steps, download, first-launch Gatekeeper help, FAQ, footer.
+- **Direct download:** new server route `/download/mac` streams the newest `.dmg` in `landing/downloads/` as an attachment — the download starts on click from our domain, never GitHub. Returns a 503 "being updated" page if no build is bundled. `/api/downloads` and the Dockerfile flow unchanged.
+- Windows shown as **Coming soon** only, no download (even if an .exe is bundled). iOS/Android visitors are told to open the page on a Mac.
+- `server.js`: MIME types for `.woff2`, `.glb`. No third-party requests (verified in Playwright).
+
+**Verified:**
+- Real Tauri app under Xvfb: onboarding → dashboard → Smart Scan → results → select safe → review → dry run (real preflight verdicts) → confirm → items really moved to Trash (`~/.local/share/Trash`) → done screen; every sidebar screen visited.
+- Website via `node landing/server.js` at 1440×900 and iPhone 13: no horizontal overflow, no console errors, no external requests; all three Download buttons trigger a direct `.dmg` download (tested with a dummy file, then removed).
+- `cargo test --lib`: 85 passed, 2 failed (the same pre-existing Linux-only registry tests). `cargo check --lib --tests` clean for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`. `npm run brand:check` in sync.
+
+**Limitations / for the dev Mac:**
+- Screens were reviewed on Linux (WebKitGTK); needs a pass on macOS WebKit with real Mac data (Photos, WhatsApp, browsers).
+- The released v0.2.0 is the old UI; the site says so. Ship 3.0 (Phase 15: signing/notarization) to make the screenshots and download match.
+- Default window 900×640 is tight for the sidebar layout — suggest 1100×720 in `tauri.conf.json` (not changed; needs your OK).
+- Windows UAC question from Phase 10 still open; no elevation is used.
+
 ### Session 13 (2026-12-16) — Phase 10 ✅ Deletion safety hardening
 
 **Headline — closed a real hole:** the backend never enforced `RiskLevel::Protected`. Only the UI hid the delete button. `~/Downloads` is *folder*-protected (its children are deletable), so a Protected large file like `~/Downloads/installer.dmg` — and, since Phase 9, Protected large files from FullSystem / external-drive scans — would have been moved to Trash if its id reached `cleanup()`. Now refused in the engine regardless of what the frontend sends. The backend gate matches the UI's existing rule exactly (`risk !== 'protected'`), so nothing currently selectable becomes unselectable.

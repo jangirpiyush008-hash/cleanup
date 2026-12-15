@@ -377,7 +377,7 @@ export function whatsapp(S) {
 // ─── Messaging ────────────────────────────────────────────────────
 export function messaging(S) {
   const slot = S.data.messaging;
-  const head = pageHead({ eyebrow: 'Messaging', title: 'Messaging apps', sub: 'Telegram, Slack, Discord, Signal and more. Message history is always protected.', actions: reloadBtn('messaging') });
+  const head = pageHead({ eyebrow: 'Messaging', title: 'Messaging apps', sub: 'Telegram, Slack, Discord, Teams and Zoom. Message history is always protected.', actions: reloadBtn('messaging') });
   const st = loadState(slot, { what: 'messaging apps', onRetry: 'reload' });
   if (st) return html`${head}${st}`;
   const found = slot.data.apps.filter((a) => a.installed || a.items.length);

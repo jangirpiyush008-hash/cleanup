@@ -139,7 +139,7 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 8c | HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO + EXIF orientation | ✅ | Phase 8c commit | No new crates; FFI type-checked for macOS but **not yet executed** — run `cargo test --lib heic` on the Mac. Also fixed Windows build (missing `windows` features since Phase 3) |
 | 9 | Storage explorer + treemap data + large files + custom roots | ✅ | Phase 9 commit | `storage_explorer`, `large_file_presets`; CustomFolder/ExternalDrive modes now actually scan; dev-Mac probe still to run |
 | 10 | Deletion safety hardening | ✅ | Phase 10 commit | Backend now enforces Protected; fingerprint re-verify (mount/inode/mtime/size/hash); SHA-256 ids. **UAC prompt NOT built — conflicts with "no privilege escalation"; awaiting user decision** |
-| 11 | **UI redesign + robot companion** 🔴 | ⏳ **START HERE** | | 🔴 multi-session; see §6.5. Everything before this is backend-only |
+| 11 | **UI redesign + robot companion** 🔴 | ✅ | 2026-12-15 | Brand kit, 3D MacBot (Blender → GLB, 10 clips, 10 faces, companion mode), 21 app screens on real IPC, real dry run, single-page website with direct Mac download. See session 14 |
 | 12 | Gamification (SQLite persistence) | ⏳ | | See §6.6 |
 | 13 | Integration / end-to-end wiring | ⏳ | | After 11 lands |
 | 14 | Testing, benchmarking, security review | ⏳ | | |

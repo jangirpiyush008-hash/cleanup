@@ -3,6 +3,7 @@
 
 import { createServer } from 'node:http';
 import { readFile, readdir, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { extname, join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,9 @@ const MIME = {
   '.ico':  'image/x-icon',
   '.txt':  'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.glb':  'model/gltf-binary',
+  '.mjs':  'application/javascript; charset=utf-8',
   '.dmg':  'application/x-apple-diskimage',
   '.exe':  'application/vnd.microsoft.portable-executable',
   '.msi':  'application/x-msi',
@@ -56,6 +60,35 @@ const server = createServer(async (req, res) => {
         'Cache-Control': 'no-cache',
       });
       res.end(JSON.stringify({ files: list }));
+      return;
+    }
+
+    // Direct download: /download/mac streams the newest .dmg bundled into
+    // landing/downloads/ as an attachment, so the download starts on click
+    // from this site (no redirect to GitHub). Works without JavaScript.
+    if (urlPath === '/download/mac' || urlPath === '/download/mac/') {
+      const dir = join(ROOT, 'downloads');
+      const dmgs = (await readdir(dir).catch(() => []))
+        .filter((n) => n.toLowerCase().endsWith('.dmg'))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      if (!dmgs.length) {
+        res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Retry-After': '3600' });
+        res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download unavailable</title>'
+          + '<body style="font:16px/1.5 system-ui,sans-serif;max-width:520px;margin:15vh auto;padding:0 20px;color:#1F1F23;background:#F4F3EF">'
+          + '<h1 style="font-size:24px">The Mac download is being updated.</h1><p>Please try again in a little while.</p><p><a href="/" style="color:#B85E00">Back to Mac Cleaner</a></p>');
+        return;
+      }
+      const name = dmgs[0];
+      const file = join(dir, name);
+      const s = await stat(file);
+      res.writeHead(200, {
+        'Content-Type': 'application/x-apple-diskimage',
+        'Content-Length': s.size,
+        'Content-Disposition': `attachment; filename="${name}"`,
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      createReadStream(file).pipe(res);
       return;
     }
 

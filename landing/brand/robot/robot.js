@@ -114,7 +114,7 @@ export class MacBot {
       interactive: true,        // head follows the pointer
       sleepAfterMs: 120000,     // dozes off when nothing happens
       model: new URL('macbot.glb', HERE).href,
-      poster: new URL('macbot-poster.png', HERE).href,
+      poster: new URL('macbot-poster.webp', HERE).href,
       camera: 'portrait',       // 'portrait' (full body) | 'bust'
       ...opts,
     };

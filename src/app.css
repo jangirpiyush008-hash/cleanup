@@ -150,7 +150,7 @@ h1, h2, h3, p { margin: 0; }
    Fixed, click-through, under modals and toasts. */
 .robot-roam {
   position: fixed; left: 0; top: 0; width: 118px; height: 138px;
-  z-index: var(--z-overlay); pointer-events: none; will-change: transform;
+  z-index: var(--z-overlay); pointer-events: none; will-change: transform; transform-origin: 0 0;
   filter: drop-shadow(0 10px 18px rgb(0 0 0 / 0.10));
 }
 .robot-roam[hidden] { display: none; }

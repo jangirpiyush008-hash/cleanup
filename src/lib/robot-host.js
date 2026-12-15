@@ -37,7 +37,7 @@ export function createRobotHost({ reducedMotion, roamEnabled = () => true }) {
   let awaySlot = null;
 
   // Flight model: a damped spring toward a target, with speed cap and bank.
-  const pos = { x: 0, y: 0 }, vel = { x: 0, y: 0 };
+  const pos = { x: 0, y: 0, s: 1 }, vel = { x: 0, y: 0 };
   let target = null, dwellUntil = 0, raf = 0, lastT = 0;
 
   function ensure() {
@@ -61,27 +61,26 @@ export function createRobotHost({ reducedMotion, roamEnabled = () => true }) {
     };
   }
 
-  // Resting spot: bottom-right, lifted above the selection bar when it's up.
+  // Resting spot: small, in the top-right corner of the titlebar strip. Every
+  // screen leaves that area empty, so a resting MacBot never covers content.
+  const PERCH_SCALE = 0.58;
   function perch() {
-    const b = bounds();
-    let y = b.y1;
-    const bar = document.querySelector('.selection-bar');
-    if (bar) y = Math.min(y, bar.getBoundingClientRect().top - SIZE.h - 6);
-    return { x: b.x1, y: Math.max(b.y0, y) };
+    return { x: innerWidth - SIZE.w * PERCH_SCALE - 16, y: 8, s: PERCH_SCALE };
   }
 
   function wanderTarget() {
     const b = bounds();
     for (let i = 0; i < 8; i++) {
       const t = { x: rand(b.x0, b.x1), y: rand(b.y0, b.y1) };
+      t.s = 1;
       if (Math.hypot(t.x - pos.x, t.y - pos.y) > 180) return t;
     }
-    return { x: rand(b.x0, b.x1), y: rand(b.y0, b.y1) };
+    return { x: rand(b.x0, b.x1), y: rand(b.y0, b.y1), s: 1 };
   }
 
   function place() {
     const bank = Math.max(-14, Math.min(14, vel.x * 0.06));
-    layer.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) rotate(${bank.toFixed(2)}deg)`;
+    layer.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) rotate(${bank.toFixed(2)}deg) scale(${pos.s.toFixed(3)})`;
   }
 
   function tick(t) {
@@ -95,6 +94,7 @@ export function createRobotHost({ reducedMotion, roamEnabled = () => true }) {
     if (!busy) target = perch();
     else if (!target || (dwellUntil && now > dwellUntil)) { target = wanderTarget(); dwellUntil = 0; }
 
+    pos.s += ((target.s ?? 1) - pos.s) * Math.min(1, dt * 4);
     const dx = target.x - pos.x, dy = target.y - pos.y;
     const dist = Math.hypot(dx, dy);
     if (dist < 4 && Math.hypot(vel.x, vel.y) < 8) {
@@ -111,7 +111,7 @@ export function createRobotHost({ reducedMotion, roamEnabled = () => true }) {
     }
     place();
     // Keep flying while there is somewhere to go; idle frames stop the loop.
-    const settled = dist < 4 && !busy;
+    const settled = dist < 4 && !busy && Math.abs((target.s ?? 1) - pos.s) < 0.005;
     if (!document.hidden && !settled) raf = requestAnimationFrame(tick);
   }
 
@@ -128,6 +128,7 @@ export function createRobotHost({ reducedMotion, roamEnabled = () => true }) {
         // Take off from where MacBot was standing.
         pos.x = Math.min(b.x1, Math.max(b.x0, fromRect.left + fromRect.width / 2 - SIZE.w / 2));
         pos.y = Math.min(b.y1, Math.max(b.y0, fromRect.top + fromRect.height / 2 - SIZE.h / 2));
+        pos.s = 1;
       } else if (!pos.x && !pos.y) {
         Object.assign(pos, perch());
       }

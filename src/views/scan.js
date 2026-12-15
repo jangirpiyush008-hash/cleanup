@@ -280,7 +280,7 @@ export function review(S) {
               <span class="item__icon">${raw(icon(fmt.CATEGORY[i.category]?.icon || 'file', 'icon icon--sm'))}</span>
               <div class="item__main">
                 <div class="item__name">${i.display_name} <span class="badge badge--${fmt.RISK[i.risk]?.badge}">${fmt.RISK[i.risk]?.label}</span></div>
-                <div class="item__path mono" title="${i.path}">${i.path}</div>
+                <div class="item__path mono" title="${i.path}">${fmt.shortPath(i.path, S.meta?.home, 78)}</div>
                 <div class="item__why subtle">${i.recovery || i.explanation}</div>
                 ${v ? html`<div class="verdict ${v.would_move ? 'verdict--ok' : 'verdict--no'}">${raw(icon(v.would_move ? 'check' : 'x', 'icon icon--sm'))} ${v.would_move ? 'Passes every safety check' : v.reason}</div>` : ''}
               </div>

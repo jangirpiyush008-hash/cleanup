@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="mc-mark" width="64" height="64" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+    <rect x="1.5" y="3.5" width="29" height="25" rx="10" fill="#F6F6F4"/>
+    <rect x="5" y="7" width="22" height="16" rx="7" fill="#0B0B0F"/>
+    <path d="M10.2 16.6a2.6 2.6 0 0 1 5 0M16.8 16.6a2.6 2.6 0 0 1 5 0" fill="none" stroke="#FF8A00" stroke-width="2" stroke-linecap="round"/>
+  </svg>

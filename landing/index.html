@@ -1,386 +1,210 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mac Cleanup — Safely free up disk space</title>
-    <meta name="description" content="A local, opinionated-safe disk cleaner for Mac and Windows. Scans read-only, moves only what you approve to Trash. Nothing leaves your computer." />
-    <meta name="theme-color" content="#c8710d" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
-    <style>
-      :root {
-        --ground: #faf7f2;
-        --panel: #f0ebe0;
-        --ink: #1a1613;
-        --ink-muted: #6d6459;
-        --ink-quiet: #a49a8c;
-        --rule: #e3ddd0;
-        --accent: #c8710d;
-        --accent-ink: #7a4408;
-        --accent-wash: #f6e6cf;
-        --safe: #1f6b3c;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --ground: #14110e; --panel: #1c1814;
-          --ink: #f0ebe4; --ink-muted: #a49a8c; --ink-quiet: #6d6459;
-          --rule: #2a2622; --accent: #e69646; --accent-ink: #f5b878; --accent-wash: #241c0f;
-          --safe: #4fa870;
-        }
-      }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { height: 100%; }
-      body {
-        background: var(--ground); color: var(--ink);
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-        font-size: 16px; line-height: 1.6;
-        -webkit-font-smoothing: antialiased;
-      }
-      main { max-width: 780px; margin: 0 auto; padding: 40px 24px 80px; }
-      @media (max-width: 640px) {
-        main { padding: 24px 18px 64px; }
-        h1 { font-size: 34px; margin: 16px 0 10px; }
-        .lede { font-size: 17px; margin-bottom: 22px; }
-        .cta { padding: 16px 24px; font-size: 15px; }
-        .cta-secondary { display: block; margin: 12px 0 0; }
-        .os-note { font-size: 11.5px; }
-        .how { gap: 10px; }
-        .step { padding: 12px 14px; }
-        .trust { gap: 10px; }
-        .card { padding: 14px 16px; }
-        footer { flex-direction: column; align-items: flex-start; gap: 8px; }
-      }
-      .brand {
-        display: inline-flex; align-items: center; gap: 8px;
-        font-family: 'JetBrains Mono', ui-monospace, monospace;
-        font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
-        color: var(--accent-ink); font-weight: 600;
-      }
-      .brand::before {
-        content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
-      }
-      h1 {
-        font-family: 'Newsreader', ui-serif, Georgia, serif;
-        font-weight: 500;
-        font-size: clamp(36px, 6vw, 60px);
-        line-height: 1.02; letter-spacing: -0.015em;
-        margin: 20px 0 14px; text-wrap: balance;
-      }
-      h1 em { font-style: italic; color: var(--accent-ink); }
-      .lede {
-        font-family: 'Newsreader', ui-serif, Georgia, serif;
-        font-weight: 400; font-size: 20px; line-height: 1.4;
-        color: var(--ink-muted); max-width: 42ch; margin-bottom: 28px;
-        font-variation-settings: 'opsz' 24;
-      }
-      .cta {
-        display: inline-flex; align-items: center; gap: 10px;
-        background: var(--accent); color: #fff;
-        padding: 18px 32px; border-radius: 999px;
-        font-size: 16px; font-weight: 700;
-        text-decoration: none;
-        box-shadow: 0 12px 32px rgba(200, 113, 13, 0.32);
-        border: none; cursor: pointer;
-        transition: transform 80ms ease;
-      }
-      .cta:hover { transform: translateY(-1px); }
-      .cta:active { transform: translateY(0); }
-      .cta-secondary {
-        display: inline-flex; align-items: center; gap: 8px;
-        margin-left: 14px;
-        color: var(--ink-muted); font-weight: 600; text-decoration: none;
-        font-size: 14px;
-      }
-      .cta-secondary:hover { color: var(--ink); }
-      .os-note {
-        margin-top: 12px; font-size: 12.5px; color: var(--ink-quiet);
-        font-family: 'JetBrains Mono', monospace;
-      }
-      .trust {
-        margin-top: 56px;
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 14px;
-      }
-      .card {
-        background: var(--panel);
-        border: 1px solid var(--rule);
-        border-radius: 14px;
-        padding: 18px 20px;
-      }
-      .card-eyebrow {
-        font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase;
-        color: var(--accent-ink); font-weight: 700; margin-bottom: 4px;
-      }
-      .card-body {
-        font-size: 14px; color: var(--ink-muted); line-height: 1.55;
-      }
-      .card-body strong { color: var(--ink); font-weight: 600; }
-      .how {
-        margin-top: 44px;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        gap: 12px;
-      }
-      .step {
-        padding: 14px 16px;
-        border-left: 2px solid var(--accent);
-        background: var(--accent-wash);
-        border-radius: 0 10px 10px 0;
-      }
-      .step-num {
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 11px; color: var(--accent-ink); font-weight: 700;
-      }
-      .step-title { font-weight: 600; margin: 2px 0 3px; }
-      .step-desc { font-size: 13px; color: var(--ink-muted); }
-      footer {
-        margin-top: 60px; padding-top: 24px;
-        border-top: 1px solid var(--rule);
-        font-size: 12.5px; color: var(--ink-quiet);
-        display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
-      }
-      footer a { color: var(--ink-muted); text-decoration: none; font-weight: 500; }
-      footer a:hover { color: var(--ink); }
-      .status-pill {
-        display: inline-flex; align-items: center; gap: 6px;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 11px; padding: 4px 10px; border-radius: 999px;
-        background: var(--accent-wash); color: var(--accent-ink);
-        font-weight: 600;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        * { transition-duration: 0.01ms !important; }
-      }
-    </style>
-  </head>
-  <body>
-    <main>
-      <div class="brand">Mac Cleanup</div>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mac Cleaner — a careful way to free up space on your Mac</title>
+  <meta name="description" content="Mac Cleaner scans your Mac read-only, shows what's using space, and moves only what you approve to the Trash. Runs entirely on your Mac: no account, no network calls, no telemetry." />
+  <meta name="theme-color" content="#F4F3EF" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/brand/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/brand/tokens.css" />
+  <link rel="stylesheet" href="/brand/components.css" />
+  <link rel="stylesheet" href="/assets/site.css" />
+</head>
+<body class="mc-base">
+  <a class="skip" href="#main">Skip to content</a>
 
-      <h1>Free up space, <em>without guessing</em> what's important.</h1>
-      <p class="lede">
-        Scans your computer locally, tells you exactly what's taking up
-        space, and only ever moves what you approve to Trash. Runs entirely
-        on your machine — nothing ever leaves it.
-      </p>
+  <header class="nav" id="top">
+    <div class="wrap nav__inner">
+      <a class="nav__brand" href="/" aria-label="Mac Cleaner home"><span data-logo></span><span>Mac Cleaner</span></a>
+      <nav class="nav__links" aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#safety">Safety</a>
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn btn--primary btn--sm nav__cta" href="/download/mac" data-download="mac" data-bot="greeting"><span data-icon="apple"></span> Download</a>
+    </div>
+  </header>
 
-      <div>
-        <a id="downloadBtn" class="cta" href="https://github.com/jangirpiyush008-hash/cleanup/releases">
-          <span id="downloadLabel">Free up space</span>
-          <span aria-hidden="true">→</span>
-        </a>
-        <a class="cta-secondary" href="https://github.com/jangirpiyush008-hash/cleanup">View source</a>
-        <div class="os-note" id="osNote">Detecting your OS…</div>
-      </div>
-
-      <div class="how">
-        <div class="step">
-          <div class="step-num">01</div>
-          <div class="step-title">Download</div>
-          <div class="step-desc">Save the DMG. Drag Mac Cleanup to Applications.</div>
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="wrap hero__grid">
+        <div class="hero__copy">
+          <p class="eyebrow">For macOS · Apple Silicon &amp; Intel</p>
+          <h1 class="hero__title">Free up space on your Mac,<br /><span>without guessing what’s important.</span></h1>
+          <p class="hero__lead">Mac Cleaner reads your disk, shows you exactly what’s using space, and moves only what you approve to the Trash. Everything happens on your Mac.</p>
+          <div class="hero__actions">
+            <a class="btn btn--primary btn--lg" href="/download/mac" data-download="mac" data-bot="greeting"><span data-icon="apple"></span> <span data-download-label>Download for Mac</span></a>
+            <a class="btn btn--ghost btn--lg" href="#how">How it works <span data-icon="arrowRight"></span></a>
+          </div>
+          <p class="hero__meta subtle" data-download-meta>macOS 12 or later · Apple Silicon &amp; Intel</p>
+          <p class="hero__soon subtle"><span data-icon="clock"></span> Windows version coming soon.</p>
         </div>
-        <div class="step">
-          <div class="step-num">02</div>
-          <div class="step-title">First launch</div>
-          <div class="step-desc">Right-click Mac Cleanup in Applications → Open → Open.</div>
-        </div>
-        <div class="step">
-          <div class="step-num">03</div>
-          <div class="step-title">Scan</div>
-          <div class="step-desc">Read-only. Nothing is touched.</div>
-        </div>
-        <div class="step">
-          <div class="step-num">04</div>
-          <div class="step-title">Approve</div>
-          <div class="step-desc">Selected items go to Trash. Restore anytime.</div>
+        <div class="hero__visual">
+          <figure class="window" data-bot="discovering">
+            <div class="window__bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <img src="/assets/screens/dash.webp" width="1600" height="1040" alt="Mac Cleaner dashboard: disk usage, space that can be cleaned safely, and MacBot" />
+          </figure>
+          <div class="hero__robot" data-bot-dock="hero"></div>
         </div>
       </div>
+    </section>
 
-      <details style="margin-top:24px;font-size:13.5px;color:var(--ink-muted)" open>
-        <summary style="cursor:pointer;font-weight:600;color:var(--ink);padding:6px 0">
-          First launch: how to get past “Apple could not verify”
-        </summary>
-        <div style="margin-top:10px;padding:14px 16px;background:var(--panel);border:1px solid var(--rule);border-radius:12px;line-height:1.65">
-          <p style="margin-bottom:12px">
-            macOS shows this on any app that isn’t signed with a paid Apple Developer ID.
-            Mac Cleanup is safe — Apple just hasn’t verified it. Any of these fixes work:
-          </p>
+    <!-- Release status: honest about what the download is today -->
+    <section class="status" aria-label="Release status">
+      <div class="wrap status__inner">
+        <span class="badge badge--accent">Coming soon</span>
+        <p>The redesigned <b>Mac Cleaner 3.0</b> shown on this page is in final testing. Today’s download is early-access <b data-download-version>v0.2.0</b> with the same safety rules and an older look.</p>
+      </div>
+    </section>
 
-          <p style="margin:14px 0 6px"><strong>Option 1 · System Settings</strong> (any macOS version)</p>
-          <ol style="margin:0 0 8px 20px;padding:0;font-size:13px">
-            <li>Click <em>Done</em> on the warning dialog.</li>
-            <li>Open <strong>System Settings → Privacy &amp; Security</strong>.</li>
-            <li>Scroll to the bottom — you’ll see “Mac Cleanup was blocked to protect your Mac”.</li>
-            <li>Click <strong>Open Anyway</strong> → enter Touch ID / password.</li>
-          </ol>
+    <!-- Features -->
+    <section class="section" id="features">
+      <div class="wrap">
+        <header class="section__head">
+          <p class="eyebrow">What it does</p>
+          <h2>See where your space went. Decide what goes.</h2>
+          <p class="muted">Every number comes from your own disk. Nothing is pre-selected; you tick each item yourself.</p>
+        </header>
 
-          <p style="margin:14px 0 6px"><strong>Option 2 · Terminal</strong> (fastest — 10 seconds)</p>
-          <ol style="margin:0 0 8px 20px;padding:0;font-size:13px">
-            <li>Open <strong>Terminal</strong> (Cmd + Space → type “Terminal”).</li>
-            <li>Paste and press Return:
-              <pre style="margin:6px 0 0;padding:10px 12px;background:var(--ground);border:1px solid var(--rule);border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12px;overflow-x:auto"><code>xattr -cr /Applications/Mac\ Cleanup.app</code></pre>
-            </li>
-            <li>Double-click Mac Cleanup normally. Warning is gone forever.</li>
-          </ol>
-
-          <p style="margin:14px 0 6px"><strong>Option 3 · Right-click Open</strong> (older macOS)</p>
-          <ol style="margin:0 0 8px 20px;padding:0;font-size:13px">
-            <li>In Finder → Applications → <strong>right-click</strong> Mac Cleanup → <strong>Open</strong>.</li>
-            <li>The dialog will show an <em>Open</em> button. Click it.</li>
-            <li>(If Sonoma/Sequoia hides the Open button — use Option 1 or 2.)</li>
-          </ol>
-
-          <p style="margin:14px 0 0;font-size:12px;color:var(--ink-quiet)">
-            <strong>Why this is needed:</strong> until we buy an Apple Developer certificate ($99/yr),
-            macOS treats Mac Cleanup as “unidentified”. The app itself is unchanged either way.
-          </p>
-        </div>
-      </details>
-
-      <div class="trust">
-        <div class="card">
-          <div class="card-eyebrow">Privacy</div>
-          <div class="card-body">
-            <strong>Nothing leaves your computer.</strong>
-            No analytics, no telemetry, no cloud upload. Ever.
+        <div class="showcase" data-tabs>
+          <div class="seg showcase__tabs" role="tablist" aria-label="App screens">
+            <button class="seg__btn" role="tab" aria-selected="true" aria-pressed="true" aria-controls="shot-results" id="tab-results">Scan results</button>
+            <button class="seg__btn" role="tab" aria-selected="false" aria-pressed="false" aria-controls="shot-review" id="tab-review">Review &amp; dry run</button>
+            <button class="seg__btn" role="tab" aria-selected="false" aria-pressed="false" aria-controls="shot-storage" id="tab-storage">Storage map</button>
           </div>
+          <figure class="window showcase__frame" data-bot="discovering">
+            <div class="window__bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <img role="tabpanel" id="shot-results" aria-labelledby="tab-results" src="/assets/screens/results.webp" width="1600" height="1040" loading="lazy" alt="Scan results grouped into Safe to clean, Review and Protected" />
+            <img role="tabpanel" id="shot-review" aria-labelledby="tab-review" src="/assets/screens/review.webp" width="1600" height="1040" loading="lazy" alt="Review screen with a dry run confirming each item passes the safety checks" hidden />
+            <img role="tabpanel" id="shot-storage" aria-labelledby="tab-storage" src="/assets/screens/storage.webp" width="1600" height="1040" loading="lazy" alt="Storage map showing folder sizes as a treemap" hidden />
+          </figure>
+          <p class="showcase__note subtle">Real screenshots of Mac Cleaner 3.0.</p>
         </div>
-        <div class="card">
-          <div class="card-eyebrow">Safety</div>
-          <div class="card-body">
-            Documents, Desktop, iCloud, Keychains — <strong>always protected.</strong>
-            Every delete re-validates the path in the moment before it acts.
-          </div>
+
+        <div class="features">
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="scan"></span><h3>Smart Scan</h3><p>Quick, Deep or Full system, a single folder, or an external drive. Live progress shows which scanner is reading right now.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="treemap"></span><h3>Storage map</h3><p>Folder sizes measured on disk, drawn as a map you can click into, with a plain table alongside.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="fileBig"></span><h3>Large files</h3><p>Everything over a size you choose, from 100 MB to 10 GB. Personal files are listed for you to review, never cleaned for you.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="copy"></span><h3>Duplicates</h3><p>Exact copies, confirmed byte for byte, plus visually similar photos, including HEIC. You choose which copy stays.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="apps"></span><h3>Apps &amp; their data</h3><p>Each app’s size plus what it keeps in your Library: support files, caches, logs and containers.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="chat"></span><h3>WhatsApp &amp; messaging</h3><p>WhatsApp, Telegram, Slack, Discord, Teams and Zoom are measured. Chats and media are always protected.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="globe"></span><h3>Browsers</h3><p>Safari, Chrome, Arc, Brave, Edge, Firefox and Dia. Caches can go; passwords, cookies, history and bookmarks are protected.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="code"></span><h3>Developer cleanup</h3><p>Package-manager caches, build output, Xcode, Docker and Homebrew, each with a note on how it rebuilds.</p></article>
+          <article class="feature" data-bot="inspecting"><span class="feature__icon" data-icon="eye"></span><h3>Scan coverage</h3><p>Shows the folders it couldn’t read and why, instead of guessing, and tells you which permission would help.</p></article>
         </div>
-        <div class="card">
-          <div class="card-eyebrow">Reversible</div>
-          <div class="card-body">
-            Items go to <strong>Trash / Recycle Bin</strong>. Never rm.
-            Trash is never emptied automatically.
-          </div>
+      </div>
+    </section>
+
+    <!-- Safety & privacy -->
+    <section class="section section--dark" id="safety" data-theme="dark">
+      <div class="wrap">
+        <header class="section__head">
+          <p class="eyebrow">Safety &amp; privacy</p>
+          <h2>Careful by design.</h2>
+          <p class="muted">These rules are built into the app, not settings you have to find.</p>
+        </header>
+        <div class="promises">
+          <div class="promise" data-bot="protected"><span data-icon="eye"></span><div><h3>Scanning only reads</h3><p>Nothing is changed, moved or deleted while Mac Cleaner looks around.</p></div></div>
+          <div class="promise" data-bot="protected"><span data-icon="trash"></span><div><h3>Trash only</h3><p>Approved items go to the Trash, so you can put them back until you empty it. The Trash is never emptied for you.</p></div></div>
+          <div class="promise" data-bot="protected"><span data-icon="shieldCheck"></span><div><h3>Protected means protected</h3><p>Documents, Desktop, Mail, Keychains, iCloud backups and chat history can’t be selected at all.</p></div></div>
+          <div class="promise" data-bot="protected"><span data-icon="check"></span><div><h3>Checked again before moving</h3><p>Each item is re-verified on disk right before it moves. Anything that changed since the scan is skipped. A dry run shows the result first.</p></div></div>
+          <div class="promise" data-bot="protected"><span data-icon="wifiOff"></span><div><h3>Stays on your Mac</h3><p>No account, no network calls, no telemetry. Scan results never leave your computer.</p></div></div>
+          <div class="promise" data-bot="protected"><span data-icon="lock"></span><div><h3>No admin password</h3><p>Mac Cleaner never asks for administrator rights and never changes your privacy permissions for you.</p></div></div>
         </div>
-        <div class="card">
-          <div class="card-eyebrow">Open source</div>
-          <div class="card-body">
-            <strong>Every line of code</strong> is on GitHub.
-            13 automated safety tests pass on every build.
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="section" id="how">
+      <div class="wrap">
+        <header class="section__head">
+          <p class="eyebrow">How it works</p>
+          <h2>Five steps, and you approve every one.</h2>
+        </header>
+        <ol class="steps">
+          <li data-bot="thinking"><span class="steps__n">1</span><h3>Install</h3><p>Drag Mac Cleaner to Applications and open it.</p></li>
+          <li data-bot="thinking"><span class="steps__n">2</span><h3>Scan</h3><p>MacBot reads your disk. Nothing is touched.</p></li>
+          <li data-bot="thinking"><span class="steps__n">3</span><h3>Review</h3><p>Findings are sorted into Safe to clean, Review and Protected.</p></li>
+          <li data-bot="thinking"><span class="steps__n">4</span><h3>Confirm</h3><p>Tick what you want gone. Run a dry run if you like.</p></li>
+          <li data-bot="thinking"><span class="steps__n">5</span><h3>Trash</h3><p>Items move to the Trash. Put anything back from there.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Download -->
+    <section class="section section--tint" id="download">
+      <div class="wrap">
+        <div class="download">
+          <div class="download__robot" data-bot-dock="download"></div>
+          <div class="download__body">
+            <p class="eyebrow">Download</p>
+            <h2>Get Mac Cleaner.</h2>
+            <div class="platforms">
+              <div class="platform platform--live">
+                <span class="platform__icon" data-icon="apple"></span>
+                <div class="platform__text"><h3>macOS</h3><p class="subtle" data-download-meta>macOS 12 or later · Apple Silicon &amp; Intel</p></div>
+                <a class="btn btn--primary" href="/download/mac" data-download="mac" data-bot="greeting"><span data-icon="download"></span> <span data-download-label>Download for Mac</span></a>
+              </div>
+              <div class="platform platform--soon" aria-disabled="true" data-bot="thinking">
+                <span class="platform__icon" data-icon="monitor"></span>
+                <div class="platform__text"><h3>Windows</h3><p class="subtle">In development</p></div>
+                <span class="badge badge--plain">Coming soon</span>
+              </div>
+            </div>
+
+            <details class="firstlaunch">
+              <summary><span data-icon="info"></span> First launch: if macOS says it “could not verify” Mac Cleaner</summary>
+              <div class="firstlaunch__body">
+                <p>This early-access build isn’t signed with an Apple Developer ID yet, so macOS asks you to confirm once. Either of these works:</p>
+                <ol>
+                  <li><b>System Settings.</b> Click <i>Done</i> on the warning, open <b>System Settings → Privacy &amp; Security</b>, scroll down to “Mac Cleanup was blocked”, and click <b>Open Anyway</b>.</li>
+                  <li><b>Terminal.</b> Run this once, then open the app normally:
+                    <pre><code>xattr -cr /Applications/Mac\ Cleanup.app</code></pre>
+                  </li>
+                </ol>
+                <p class="subtle">On older macOS versions you can also right-click the app in Applications and choose <b>Open</b>.</p>
+              </div>
+            </details>
           </div>
         </div>
       </div>
+    </section>
 
-      <div style="margin-top: 40px;">
-        <span class="status-pill" id="statusPill">Early access · v0.2 · motherboard build</span>
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="wrap wrap--narrow">
+        <header class="section__head">
+          <p class="eyebrow">FAQ</p>
+          <h2>Questions</h2>
+        </header>
+        <div class="faq">
+          <details data-bot="thinking"><summary>Will it delete anything without asking?</summary><p>No. Scans only read. Nothing is pre-selected, and nothing moves until you confirm. Even then, items go to the Trash rather than being deleted.</p></details>
+          <details data-bot="thinking"><summary>Does it upload my files or scan results?</summary><p>No. The app makes no network calls and has no account or telemetry. Your scan stays on your Mac.</p></details>
+          <details data-bot="thinking"><summary>Why does it ask for Full Disk Access?</summary><p>It doesn’t require it. Without it, macOS hides some folders (like Mail and Safari data), and Mac Cleaner lists what it couldn’t read instead of guessing. You can grant access in System Settings if you want a fuller picture.</p></details>
+          <details data-bot="thinking"><summary>What if I remove something I needed?</summary><p>Open the Trash and choose <b>Put Back</b>. Mac Cleaner never empties the Trash for you.</p></details>
+          <details data-bot="thinking"><summary>Which Macs are supported?</summary><p>Macs running macOS 12 Monterey or later, with Apple Silicon or Intel.</p></details>
+          <details data-bot="thinking"><summary>Is there a Windows version?</summary><p>It’s coming soon. This site will offer it once it’s ready.</p></details>
+        </div>
       </div>
+    </section>
+  </main>
 
-      <footer>
-        <span>© 2026 StackPicks</span>
-        <a href="https://github.com/jangirpiyush008-hash/cleanup">GitHub</a>
-        <a href="https://github.com/jangirpiyush008-hash/cleanup/blob/main/README.md">Docs</a>
+  <footer class="footer">
+    <div class="wrap footer__inner">
+      <a class="nav__brand" href="/"><span data-logo></span><span>Mac Cleaner</span></a>
+      <nav aria-label="Footer">
+        <a href="https://github.com/jangirpiyush008-hash/cleanup/releases">Releases</a>
+        <a href="https://github.com/jangirpiyush008-hash/cleanup">Source on GitHub</a>
         <a href="mailto:stackpicks.dev@gmail.com">Contact</a>
-      </footer>
-    </main>
+      </nav>
+      <p class="subtle">© 2026 StackPicks</p>
+    </div>
+  </footer>
 
-    <script>
-      // Manifest-driven download selection. The server exposes /api/downloads
-      // listing every file present in landing/downloads/. When CI produces
-      // a new .exe or .apk and Docker mirrors it into that directory, this
-      // page's buttons for that platform light up automatically — no code
-      // change or redeploy needed.
-      (async function () {
-        const btn  = document.getElementById('downloadBtn');
-        const lbl  = document.getElementById('downloadLabel');
-        const note = document.getElementById('osNote');
-
-        const ua   = navigator.userAgent || '';
-        const plat = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
-
-        const isMac     = /mac/.test(plat) || /Mac OS/.test(ua);
-        const isWin     = /win/.test(plat) || /Windows/.test(ua);
-        const isAndroid = /android/i.test(ua);
-        const isIOS     = /iphone|ipad|ipod/i.test(ua);
-
-        // Ask the server what installers are available.
-        let files = [];
-        try {
-          const r = await fetch('/api/downloads', { cache: 'no-store' });
-          if (r.ok) files = (await r.json()).files || [];
-        } catch {}
-
-        const pick = (extList) => files.find((f) => extList.some((e) => f.name.toLowerCase().endsWith(e)));
-        const macFile = pick(['.dmg']);
-        const winFile = pick(['.exe', '.msi']);
-        const apkFile = pick(['.apk']);
-
-        const mb = (b) => (b / (1024 * 1024)).toFixed(1) + ' MB';
-        const disable = (msg) => {
-          btn.removeAttribute('href');
-          btn.setAttribute('role', 'button');
-          btn.setAttribute('aria-disabled', 'true');
-          btn.style.opacity = '0.55';
-          btn.style.pointerEvents = 'none';
-          note.textContent = msg;
-        };
-        const enable = (file, label, extraNote) => {
-          const url = `/downloads/${encodeURIComponent(file.name)}`;
-          btn.href = url;
-          btn.setAttribute('download', file.name);
-          lbl.textContent = label;
-          note.textContent = `${mb(file.size)} · ${extraNote}`;
-        };
-
-        // ─── iOS (Apple locks us out of a cleaner category — honest state) ───
-        if (isIOS) {
-          disable('iOS apps can’t clean other apps’ storage (Apple sandbox). Use Settings → General → iPhone Storage instead.');
-          lbl.textContent = 'iOS: not supported by design';
-          return;
-        }
-
-        // ─── Android ─────────────────────────────────────────────────────
-        if (isAndroid) {
-          if (apkFile) {
-            enable(apkFile, 'Download for Android', 'sideload · enable “Install unknown apps” for your browser');
-          } else {
-            disable("Android APK ships once the build workflow runs. Mac + Windows come first.");
-            lbl.textContent = 'Android — coming soon';
-          }
-          return;
-        }
-
-        // ─── macOS ───────────────────────────────────────────────────────
-        if (isMac) {
-          if (macFile) {
-            enable(macFile, 'Download for Mac', 'Apple Silicon + Intel · first launch: see the guide below');
-          } else {
-            disable('Mac build not yet available.');
-            lbl.textContent = 'Mac — coming soon';
-          }
-          return;
-        }
-
-        // ─── Windows ─────────────────────────────────────────────────────
-        if (isWin) {
-          if (winFile) {
-            enable(winFile, 'Download for Windows', 'Windows 10 or later · 64-bit');
-          } else {
-            disable('Windows build ships once the CI workflow runs. Mac is available now.');
-            lbl.textContent = 'Windows — coming soon';
-          }
-          return;
-        }
-
-        // ─── Unknown OS (Linux, ChromeOS, etc.) ──────────────────────────
-        if (macFile) {
-          const url = `/downloads/${encodeURIComponent(macFile.name)}`;
-          btn.href = url;
-          btn.setAttribute('download', macFile.name);
-          lbl.textContent = 'Download Mac version';
-          note.textContent = 'Only Mac / Windows / Android are supported right now.';
-        } else {
-          disable('No installer available yet — check back after the first CI build.');
-        }
-      })();
-    </script>
-  </body>
+  <script type="module" src="/assets/site.js"></script>
+</body>
 </html>
