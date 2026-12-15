@@ -56,7 +56,12 @@ jobs:
   dmg:
     needs: check
     if: needs.check.outputs.need == 'true'
-    runs-on: macos-14
+    # macos-14 was retired by GitHub Actions in late 2026 —
+    # the `check` job survived (ubuntu-latest) but `dmg` got
+    # "The configuration 'macos-14-arm64-us-default' is not supported".
+    # macos-15 is the current stable runner with Xcode 16 and the
+    # universal-binary toolchain the Tauri build needs.
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
