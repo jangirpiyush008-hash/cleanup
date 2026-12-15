@@ -1,6 +1,8 @@
 // Cross-platform helpers for filesystem and process introspection.
 
 pub mod permissions;
+#[cfg(target_os = "macos")]
+pub mod imageio;
 
 use crate::models::VolumeStats;
 use std::path::PathBuf;

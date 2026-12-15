@@ -17,8 +17,13 @@
 //   - BOUNDED. Files over `max_file_bytes` are skipped; decoder limits cap
 //     dimensions and allocation so a hostile file can't exhaust memory.
 //   - NEVER FORCES A CLOUD DOWNLOAD — placeholders skipped before open().
-//   - HONEST. HEIC / HEIF / WebP / AVIF / RAW have no bundled decoder yet and
-//     are counted as `unsupported_format`, not silently ignored. Corrupt
+//   - HEIC / HEIF / WebP / AVIF / RAW: decoded on macOS by the system ImageIO
+//     framework (`platform::imageio`, Phase 8c) into a bounded thumbnail and
+//     hashed by the same dHash code. Elsewhere there is no bundled decoder,
+//     so they are counted as `unsupported_format`, never silently ignored.
+//   - EXIF orientation is applied on both decode paths, so a rotated JPEG
+//     export matches its HEIC original.
+//   - HONEST. Corrupt
 //     files are `decode_failed`. Blank / solid-colour images are
 //     `skipped_low_detail` (their hash carries no signal and would chain
 //     unrelated images together).
@@ -42,7 +47,18 @@ pub const DEFAULT_MIN_SIZE: u64 = 32 * 1024;
 pub const DEFAULT_MAX_FILE: u64 = 100 * 1024 * 1024;
 pub const MAX_GROUPS: usize = 500;
 const SCANNER_NAME: &str = "Near-duplicate images";
+/// Decoded everywhere by the pure-Rust `image` crate.
 const DECODABLE: &[&str] = &["JPEG", "PNG", "GIF", "TIFF", "BMP"];
+/// Decoded only via macOS ImageIO.
+const NATIVE_ONLY: &[&str] = &["HEIC", "HEIF", "WebP", "AVIF", "RAW"];
+/// Longest side of the ImageIO thumbnail fed to dHash.
+#[cfg(target_os = "macos")]
+const NATIVE_THUMB_PX: u32 = 512;
+
+/// Can this build decode `format` at all?
+pub fn can_decode(format: &str) -> bool {
+    DECODABLE.contains(&format) || (cfg!(target_os = "macos") && NATIVE_ONLY.contains(&format))
+}
 const REASON: &str =
     "Similar-looking photo, not an exact copy. Recommendation only — compare in Finder / Explorer before removing anything.";
 
@@ -116,26 +132,56 @@ enum Decoded {
     Failed,
 }
 
-fn decode_and_hash(path: &Path) -> Decoded {
+fn finish(img: &image::DynamicImage, w: u32, h: u32) -> Decoded {
+    let hash = dhash(img);
+    if is_low_detail(hash) {
+        return Decoded::LowDetail;
+    }
+    Decoded::Ok { w, h, hash }
+}
+
+fn decode_and_hash(path: &Path, format: &str) -> Decoded {
+    if NATIVE_ONLY.contains(&format) {
+        return decode_native(path);
+    }
+    decode_rust(path)
+}
+
+#[cfg(target_os = "macos")]
+fn decode_native(path: &Path) -> Decoded {
+    match platform::imageio::thumbnail(path, NATIVE_THUMB_PX) {
+        Some(t) => finish(&image::DynamicImage::ImageRgb8(t.image), t.width, t.height),
+        None => Decoded::Failed,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_native(_path: &Path) -> Decoded {
+    Decoded::Failed // never reached: `can_decode` filters these out first
+}
+
+fn decode_rust(path: &Path) -> Decoded {
+    use image::ImageDecoder;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(20_000);
     limits.max_image_height = Some(20_000);
     limits.max_alloc = Some(512 * 1024 * 1024);
-    let reader = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
+    let mut reader = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => r,
         Err(_) => return Decoded::Failed,
     };
-    let mut reader = reader;
     reader.limits(limits);
-    let img = match reader.decode() {
+    let mut decoder = match reader.into_decoder() {
+        Ok(d) => d,
+        Err(_) => return Decoded::Failed,
+    };
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = match image::DynamicImage::from_decoder(decoder) {
         Ok(i) => i,
         Err(_) => return Decoded::Failed,
     };
-    let hash = dhash(&img);
-    if is_low_detail(hash) {
-        return Decoded::LowDetail;
-    }
-    Decoded::Ok { w: img.width(), h: img.height(), hash }
+    img.apply_orientation(orientation);
+    finish(&img, img.width(), img.height())
 }
 
 // ─── Collection ───────────────────────────────────────────────────
@@ -246,7 +292,7 @@ fn collect(
                 continue;
             }
         }
-        if !DECODABLE.contains(&format) {
+        if !can_decode(format) {
             stats.unsupported_format += 1;
             continue;
         }
@@ -309,7 +355,7 @@ pub fn build_with(ctx: &ScanContext, roots: &[NearRoot], opts: &NearOptions) -> 
             if ctx.is_cancelled() {
                 return (i, Decoded::Failed);
             }
-            (i, decode_and_hash(&c.path))
+            (i, decode_and_hash(&c.path, c.format))
         })
         .collect();
 
@@ -555,8 +601,14 @@ mod tests {
 
         let r = run(&d, &opts());
         assert_eq!(r.stats.images_found, 5);
-        assert_eq!(r.stats.unsupported_format, 2);
-        assert_eq!(r.stats.decode_failed, 1);
+        if cfg!(target_os = "macos") {
+            // ImageIO attempts HEIC/WebP; random bytes fail to decode.
+            assert_eq!(r.stats.unsupported_format, 0);
+            assert_eq!(r.stats.decode_failed, 3);
+        } else {
+            assert_eq!(r.stats.unsupported_format, 2);
+            assert_eq!(r.stats.decode_failed, 1);
+        }
         assert_eq!(r.stats.skipped_low_detail, 2);
         assert!(r.groups.is_empty(), "blank images must not form a group");
         fs::remove_dir_all(d).ok();
@@ -593,5 +645,50 @@ mod tests {
         assert_eq!(a, dhash(&s));
         assert!(!is_low_detail(a));
         assert!(is_low_detail(0) && is_low_detail(u64::MAX));
+    }
+
+    /// macOS only: `sips` (ships with every Mac) converts a PNG to HEIC; the
+    /// HEIC must decode through ImageIO and group with its PNG source.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn heic_decoded_via_imageio_and_grouped_with_png_source() {
+        let d = tmp("heic");
+        let s = scene(1600, 1200, 0);
+        s.save(d.join("source.png")).unwrap();
+        other(1600, 1200).save(d.join("unrelated.png")).unwrap();
+        let out = std::process::Command::new("/usr/bin/sips")
+            .args(["-s", "format", "heic"])
+            .arg(d.join("source.png"))
+            .arg("--out")
+            .arg(d.join("IMG_0001.HEIC"))
+            .output()
+            .expect("sips must exist on macOS");
+        assert!(out.status.success(), "sips HEIC export failed: {}", String::from_utf8_lossy(&out.stderr));
+
+        let t = crate::platform::imageio::thumbnail(&d.join("IMG_0001.HEIC"), NATIVE_THUMB_PX)
+            .expect("ImageIO must decode HEIC");
+        assert_eq!((t.width, t.height), (1600, 1200), "original dims, not thumbnail dims");
+        assert!(t.image.width() <= NATIVE_THUMB_PX && t.image.height() <= NATIVE_THUMB_PX);
+
+        let r = run(&d, &opts());
+        assert_eq!(r.stats.unsupported_format, 0);
+        assert_eq!(r.stats.decode_failed, 0);
+        assert_eq!(r.groups.len(), 1, "{:#?}", r.groups);
+        let g = &r.groups[0];
+        assert_eq!(g.files.len(), 2);
+        assert!(g.files.iter().any(|f| f.format == "HEIC"));
+        assert!(g.files.iter().all(|f| !f.path.contains("unrelated")));
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn can_decode_matches_platform() {
+        for f in ["JPEG", "PNG", "GIF", "TIFF", "BMP"] {
+            assert!(can_decode(f));
+        }
+        for f in ["HEIC", "HEIF", "WebP", "AVIF", "RAW"] {
+            assert_eq!(can_decode(f), cfg!(target_os = "macos"), "{}", f);
+        }
+        assert!(!can_decode("MP4"));
     }
 }

@@ -172,6 +172,33 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 11 (2026-12-16) — Phase 8c ✅ HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO (+ Windows build fix)
+
+**Shipped:**
+- 🟢 **`platform/imageio.rs` (macOS only)** — raw FFI to ImageIO / CoreGraphics / CoreFoundation, **no new crates**. `CGImageSourceCreateThumbnailAtIndex` with `FromImageAlways` (decode the real image, never a stale embedded preview), `WithTransform` (EXIF orientation applied), `MaxPixelSize = 512` (memory bounded regardless of source size), `ShouldCache = false`. Thumbnail is drawn into an RGBX bitmap context we own, copied into an `image::RgbImage`, and hashed by **the same `dhash()`** as JPEG/PNG. Original dimensions come from `kCGImagePropertyPixelWidth/Height`, swapped for EXIF orientations 5–8. Every CF/CG object is released by an RAII guard; every pointer null-checked.
+- 🟢 **Near-duplicate engine now covers iPhone photos on macOS**: HEIC, HEIF, WebP, AVIF and camera RAW go through ImageIO; JPEG/PNG/GIF/TIFF/BMP stay on the tested pure-Rust path (so if the native path misbehaves, only the newly-supported formats can be affected — they'd show as `decode_failed`). `can_decode(format)` is the single gate; on Windows/Linux those formats remain `unsupported_format`.
+- 🟢 **EXIF orientation applied on the Rust path too** (`ImageDecoder::orientation` + `DynamicImage::apply_orientation`, image 0.25.5) — a rotated JPEG export now matches its HEIC original. Closes the 8b orientation deferral.
+- 🟢 **Fixed pre-existing Windows compile break (separate commit)** — Phase 3's `platform/permissions.rs` uses `Win32::Security` + `Win32::System::Threading`, but those `windows` crate features were never enabled, so `cargo check --target x86_64-pc-windows-gnu` failed since Phase 3. Added `Win32_Security` + `Win32_System_Threading` features (no new crate).
+
+**Verification (Linux cloud session — no Mac attached):**
+- Linux: 54/56 — all near-duplicate tests pass incl. new `can_decode_matches_platform`; same 2 pre-existing macOS-only registry failures.
+- **`cargo check --lib --tests --examples --target aarch64-apple-darwin`: clean** — the ImageIO FFI and the macOS-only HEIC test type-check against the real macOS std. (C build scripts stubbed for check only; nothing linked.)
+- **`cargo check --lib --tests --examples --target x86_64-pc-windows-gnu`: clean** (after the features fix).
+- ⚠️ **The ImageIO path has NOT executed yet.** FFI symbols and link names can only be proven at link + run time on a Mac. The macOS-only test `heic_decoded_via_imageio_and_grouped_with_png_source` does that: it uses `/usr/bin/sips` to export a generated PNG as HEIC, asserts ImageIO returns original dims (1600×1200) with a ≤512 px thumbnail, and that the HEIC groups with its PNG source but not with an unrelated image. **Run `cargo test --lib heic` on the Mac first.**
+
+**Deferred 🟡:**
+- Dev-Mac live probes for Phases 7–8c.
+- Exact-duplicate engine unaffected (byte-level, format-agnostic).
+- Live Photos `.MOV` pairing and HEIC burst metadata — out of scope.
+
+**New / modified files:**
+- `src-tauri/src/platform/imageio.rs` **(new, macOS-only)**
+- `src-tauri/src/platform/mod.rs` — `#[cfg(target_os = "macos")] pub mod imageio`
+- `src-tauri/src/scanners/near_duplicates.rs` — native path, `can_decode`, orientation, platform-aware tests (+2: `heic_decoded_via_imageio…` macOS-only, `can_decode_matches_platform`)
+- `src-tauri/Cargo.toml` — `windows` features `Win32_Security`, `Win32_System_Threading` (separate commit)
+
+**Tests:** **Expected on macOS: 76/76** (74 + 2). Linux 54/56 (1 of the 2 new tests is macOS-only).
+
 ### Session 10 (2026-12-16) — Phase 8b ✅ Perceptual near-duplicate images
 
 **Shipped:**
