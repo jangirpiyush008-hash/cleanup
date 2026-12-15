@@ -313,6 +313,26 @@ pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, S
 }
 
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
+/// Phase 7: informational photos + media report over ~/Pictures,
+/// ~/Movies (Videos on Windows) and ~/Downloads. Read-only, stat-only;
+/// produces no cleanup candidates.
+#[tauri::command]
+pub async fn media_report() -> Result<crate::models::MediaReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::photo_library::build(&ctx)
+    })
+    .await
+    .map_err(|e| format!("media_report task failed: {}", e))
+}
+
 #[tauri::command]
 pub async fn messaging_report() -> Result<crate::models::MessagingReport, String> {
     tokio::task::spawn_blocking(move || {

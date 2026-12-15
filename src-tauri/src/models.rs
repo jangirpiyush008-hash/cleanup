@@ -236,6 +236,141 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 7: Photos + media intelligence ─────────────────────────
+
+/// Same three-tier semantics as every other domain enum. Phase 7 is
+/// informational only: every media file found in a personal folder is
+/// `Protected` (the user deletes from Finder / Explorer, never from here).
+/// `Review` / `Safe` exist so the report shape matches the other domains.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaClass {
+    Protected,
+    Review,
+    Safe,
+}
+
+/// Coarse media family used for the per-type rollup.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    Audio,
+    Document,
+}
+
+/// One media file surfaced in a top-N list or the cloud-placeholder list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFile {
+    pub path: String,
+    pub file_name: String,
+    pub kind: MediaKind,
+    /// Canonical format label — "JPEG", "HEIC", "RAW", "MOV", "MP3", "PDF", …
+    pub format: String,
+    /// Apparent size (`st_size`).
+    pub size_bytes: u64,
+    /// Bytes actually allocated on disk (`st_blocks * 512` on Unix). Less
+    /// than `size_bytes` for sparse / cloud-evicted files.
+    pub allocated_bytes: u64,
+    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
+    /// True when the file's content is not on this disk (iCloud "Optimize
+    /// Storage" / OneDrive Files-On-Demand). Opening it triggers a download.
+    pub cloud_placeholder: bool,
+    /// Which scan root it was found under — "Pictures", "Movies", "Downloads", …
+    pub root_label: String,
+    pub class: MediaClass,
+    pub reason: String,
+}
+
+/// Per-kind rollup (photos / videos / audio / docs). Always contains all
+/// four kinds, zero-filled, so the UI shape is stable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaKindTotals {
+    pub kind: MediaKind,
+    pub file_count: u64,
+    pub size_bytes: u64,
+    pub allocated_bytes: u64,
+}
+
+/// Per-format rollup ("HEIC": 1 204 files, 3.1 GB). Sorted by size desc.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFormatTotals {
+    pub format: String,
+    pub kind: MediaKind,
+    pub file_count: u64,
+    pub size_bytes: u64,
+}
+
+/// A media library package (Photos, iMovie, Final Cut, …). Its total size
+/// is measured by stat-only summation; its contents are NEVER enumerated
+/// as media items, classified, or opened.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaLibraryRecord {
+    /// "photos" | "photo-booth" | "imovie" | "final-cut" | "aperture" | "tv"
+    pub library_kind: String,
+    pub label: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    /// True if any part of the package refused a stat / read_dir (macOS
+    /// gates Photos libraries behind TCC). `size_bytes` is then a lower
+    /// bound, never presented as the full size.
+    pub size_incomplete: bool,
+    /// True if the package root itself could not be opened — size unknown.
+    pub permission_denied: bool,
+    pub class: MediaClass,
+    pub reason: String,
+}
+
+/// Status of one scan root. "scanned" | "partial" | "skipped-permission"
+/// | "missing" | "cancelled".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaRootReport {
+    pub label: String,
+    pub path: String,
+    pub status: String,
+    pub media_files: u64,
+    pub media_bytes: u64,
+    /// Sub-directories inside this root that refused access.
+    pub subpaths_skipped_permission: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MediaTotals {
+    pub file_count: u64,
+    /// Sum of apparent sizes, hard links counted once. Excludes libraries.
+    pub size_bytes: u64,
+    pub allocated_bytes: u64,
+    pub protected_bytes: u64,
+    pub review_bytes: u64,
+    pub safe_bytes: u64,
+    pub cloud_placeholder_count: u64,
+    pub cloud_placeholder_bytes: u64,
+    /// Sum of measured media-library package sizes (reported separately so
+    /// the per-kind numbers above stay "loose files only").
+    pub library_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub roots: Vec<MediaRootReport>,
+    pub libraries: Vec<MediaLibraryRecord>,
+    pub by_kind: Vec<MediaKindTotals>,
+    pub by_format: Vec<MediaFormatTotals>,
+    /// Top 20 videos by apparent size.
+    pub largest_videos: Vec<MediaFile>,
+    /// Top 20 photos by apparent size.
+    pub largest_photos: Vec<MediaFile>,
+    /// Largest 50 cloud-only placeholders (counts + bytes for all of them
+    /// are in `totals`).
+    pub cloud_placeholders: Vec<MediaFile>,
+    pub totals: MediaTotals,
+    pub coverage: CoverageReport,
+}
+
 // ─── Phase 6: Browser data scanner ────────────────────────────────
 
 /// Same semantic tiers as everywhere else, named for browser domain

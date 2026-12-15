@@ -172,6 +172,38 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 8 (2026-12-16) — Phase 7 ✅ Photos + media intelligence
+
+**Shipped (macOS + Windows code paths; verified on Linux CI-equivalent — see Tests):**
+- 🟢 **`photo_library.rs`** — read-only, stat-only media analyzer over `~/Pictures`, `~/Movies` (`~/Videos` on Windows/Linux), `~/Downloads`. Never opens a media file, never decodes, no thumbnails, no EXIF. Type from extension only.
+- 🟢 **Formats**: JPEG, PNG, HEIC, HEIF, TIFF, WebP, GIF, BMP, AVIF, RAW (DNG/CR2/CR3/NEF/ARW/RAF/ORF/RW2/… 20 extensions → one "RAW" bucket), MP4, M4V, MOV, MKV, AVI, WebM, AVCHD, 3GP, WMV, FLV, MPEG, MP3, M4A, AAC, WAV, AIFF, FLAC, Ogg/Opus, WMA, CAF, PDF, PSD, EPUB.
+- 🟢 **Rollups**: per-kind (photo / video / audio / document — always all 4, zero-filled), per-format (sorted by size), per-root. Apparent (`st_size`) vs on-disk (`st_blocks*512`) bytes reported side by side.
+- 🟢 **Top 20 largest videos + top 20 largest photos** (bounded buffer, deterministic tie-break by path).
+- 🟢 **Cloud-only placeholders** — macOS `SF_DATALESS` flag, else `st_size > 0 && st_blocks == 0` excluding `UF_COMPRESSED` (decmpfs files can legitimately show 0 blocks). Windows: OneDrive `OFFLINE` / `RECALL_ON_OPEN` / `RECALL_ON_DATA_ACCESS` attributes. Count + bytes for all, largest 50 listed.
+- 🟢 **Library packages never traversed for content** — `*.photoslibrary`, `*.migratedphotolibrary`, `Photo Booth Library`, `*.imovielibrary`, `*.fcpbundle`, `*.aplibrary`, `*.tvlibrary`. Walker calls `skip_current_dir()`; package size comes from a separate stat-only byte sum and is reported as one `MediaLibraryRecord`. Nothing inside a library becomes a `MediaFile` or counts toward per-kind totals (`totals.library_bytes` is separate).
+- 🟢 **Honest coverage** — root status `scanned | partial | skipped-permission | missing | cancelled`; per-root denied sub-dir count. A library whose root refuses access (Photos TCC) is `permission_denied: true` with size unknown; one with inner denials is `size_incomplete: true` (lower bound). Uses its own measuring walk because `measure_size()` silently returns 0 for unreadable dirs.
+- 🟢 **Safety**: every `MediaFile` / `MediaLibraryRecord` is `MediaClass::Protected`. No `ScanItem`s produced, not in `all_scanners()` — informational only, user acts in Finder. Symlinks never followed; hard links counted once via `(st_dev, st_ino)` when `nlink > 1`. Skips `.app` bundles, `node_modules`, `.git`, `.Trash`. Cancellation honoured per entry; progress emitted every 5 000 files.
+- 🟢 **`media_report` Tauri command** registered.
+
+**Deferred 🟡:**
+- **Live probe on the dev Mac not yet run** — this session ran in a Linux cloud container (no Mac attached). Run `cargo run --example probe_photos` from `src-tauri/` and paste the output into the next session entry. Expect Photos library to show `permission denied` unless Terminal has Photos/FDA access.
+- `ctx.custom_root` not consumed — `build_with_roots()` is public so Phase 9 can wire CustomFolder / ExternalDrive to it.
+- Windows `allocated_bytes` is approximated (size, or 0 for placeholders); exact allocation needs `GetCompressedFileSizeW` per file.
+- Audio/doc top-N lists, screenshot/screen-recording detection, per-year breakdown — not in spec, not built.
+
+**New / modified files:**
+- `src-tauri/src/models.rs` — `MediaClass`, `MediaKind`, `MediaFile`, `MediaKindTotals`, `MediaFormatTotals`, `MediaLibraryRecord`, `MediaRootReport`, `MediaTotals`, `MediaReport` (new `Phase 7` section above Phase 6)
+- `src-tauri/src/scanners/photo_library.rs` **(new)** — analyzer + 7 unit tests
+- `src-tauri/src/scanners/mod.rs` — `pub mod photo_library`
+- `src-tauri/src/commands.rs` — `media_report` command
+- `src-tauri/src/lib.rs` — registered command
+- `src-tauri/examples/probe_photos.rs` **(new)** — live printer (roots, libraries, by-kind, by-format, top videos/photos, placeholders, coverage)
+
+**Tests:** +7 new, all passing — library measured-but-never-traversed, totals sum (kinds = formats = roots = classes), placeholder heuristic (pure fn incl. dataless + compressed), sparse HEIC flagged as placeholder, every item Protected + top lists capped at 20, missing root reported (not empty), symlinks not followed + hard links counted once.
+- **Expected on macOS: 59/59** (52 baseline + 7). Not run on a Mac this session.
+- **Linux container: 38/40** — 38 includes all 7 new tests. The 2 failures are **pre-existing** and macOS-only by design: `browser_data::build_includes_every_known_browser` and `messaging_apps::build_returns_all_profiles` assert the macOS registries are populated, but those registries are `&[]` on non-macOS. They will also fail on Windows test runs → gate them with `#[cfg(target_os = "macos")]` (or assert per-platform) in Phase 14. 14 macOS-only tests aren't compiled on Linux, hence 40 not 59.
+- macOS (`st_flags`) and Windows (`file_attributes`) `file_stat` branches type-checked against `aarch64-apple-darwin` and `x86_64-pc-windows-gnu` std.
+
 ### Session 7 (2026-12-16) — Phase 6 ✅ Browser data scanner
 
 **Shipped (macOS):**

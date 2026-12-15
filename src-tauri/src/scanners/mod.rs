@@ -17,6 +17,7 @@ pub mod application_inventory;
 pub mod whatsapp_analyzer;
 pub mod messaging_apps;
 pub mod browser_data;
+pub mod photo_library;
 pub mod npm_cache;
 pub mod browser_cache;
 pub mod temp_files;
