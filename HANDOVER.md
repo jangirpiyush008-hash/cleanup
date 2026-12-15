@@ -134,7 +134,8 @@ Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
 | 6 | Browser data scanner (7 browsers, multi-profile) | ✅ | `b781e9d` | 12 Arc profiles, 839 MB on dev Mac |
 | 6b | Per-cookie expired/active analysis | 🟡 **deferred** | | Needs `rusqlite` + `.binarycookies` parser. Until then cookies stay Protected. |
 | 7 | Photos + media intelligence | ✅ | Phase 7 commit | `media_report` + `probe_photos`; dev-Mac probe still to run (built in Linux cloud session) |
-| 8 | Duplicate engine 🔴 (5-stage, SHA-256, perceptual) | ⏳ **START HERE** | | 🔴 multi-session; see §6.2 |
+| 8a | Exact duplicate engine (5-stage, SHA-256, hard links) | ✅ | Phase 8a commit | `duplicate_report` + `probe_duplicates`; dev-Mac probe still to run |
+| 8b | Perceptual near-duplicates | ⏳ **START HERE** | | `image` + `img_hash`; recommendation-only; see §6.2 |
 | 9 | Storage explorer + treemap + large files | ⏳ | | See §6.3 |
 | 10 | Deletion safety hardening | ⏳ | | See §6.4 — scan-session IDs are already partial |
 | 11 | **UI redesign + robot companion** 🔴 | ⏳ | | 🔴 multi-session; see §6.5. Everything before this is backend-only |

@@ -172,6 +172,38 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 9 (2026-12-16) — Phase 8a ✅ Exact duplicate engine
+
+**Shipped:**
+- 🟢 **`duplicates.rs` — 5-stage pipeline per spec**: (1) group by `(size, extension)`; (2) SHA-256 of first 64 KB + last 64 KB (whole file if ≤ 128 KB); (3) full streaming SHA-256, 64 KB buffer, never loads a whole file, rayon-parallel per bucket, rejects files whose length changed mid-hash; (4) optional byte-for-byte verify after SHA match (`DupOptions.verify_bytes`, on in tests, off by default); (5) hard-link detection via `(st_dev, st_ino)` up front — links collapse to one candidate, listed as `hard_link_aliases`, never counted as reclaimable.
+- 🟢 **Roots**: Downloads, Desktop, Documents, Pictures, Movies (Videos on Windows/Linux), Music. Default min size 1 MB (command arg `min_size_bytes`). Overlapping roots de-duplicated by path.
+- 🟢 **Never forces a cloud download** — iCloud/OneDrive placeholders (Phase 7 detection, now `pub(crate)` in `photo_library.rs`) are skipped before any `open()`.
+- 🟢 **Never enters** Photos/iMovie/Final Cut/Aperture/TV library packages, `.app`, `node_modules`, `.git`, `.Trash`. Symlinks never followed.
+- 🟢 **Safety**: every copy `DuplicateClass::Protected`; no `ScanItem`s; not in `all_scanners()`. `suggested_keep` = oldest copy outside Downloads/Desktop (ties → shortest path), labelled "Suggestion only … You decide."
+- 🟢 **Funnel stats** in `DuplicateStats` (considered → stage1 → stage2 → stage3, bytes hashed, hard links collapsed, placeholders skipped, unreadable, verify mismatches). Groups sorted by reclaimable bytes, capped at 500 (`groups_truncated`).
+- 🟢 **`duplicate_report(min_size_bytes?)` Tauri command** + `examples/probe_duplicates.rs` (`cargo run --release --example probe_duplicates [min_MB]`).
+- New dep: `sha2 = "0.10"` (RustCrypto, MIT/Apache, small; 0.10 chosen over 0.11 to keep MSRV 1.75).
+
+**Deferred 🟡:**
+- **Dev-Mac live probe not run** (Linux cloud session again). Run `cargo run --release --example probe_duplicates` — expect macOS TCC prompts / `skipped-permission` for Desktop/Documents/Downloads if Terminal lacks access.
+- **Persistent fingerprint cache** (incremental re-scan) — needs SQLite, lands with Phase 11/12.
+- **Phase 8b** — perceptual near-duplicates (`image` + `img_hash`), recommendation-only.
+- Cancellation is honoured between files and inside full hashing, but `duplicate_report` creates its own cancel flag (same as other report commands) — wiring to `cancel_scan` belongs to Phase 13.
+- Same content with different extensions is intentionally not grouped (spec stage 1 keys on type).
+
+**New / modified files:**
+- `src-tauri/Cargo.toml` — `sha2 = "0.10"`
+- `src-tauri/src/models.rs` — `DuplicateClass`, `DuplicateFile`, `DuplicateGroup`, `DuplicateRootReport`, `DuplicateStats`, `DuplicateReport` (new `Phase 8a` section)
+- `src-tauri/src/scanners/duplicates.rs` **(new)** — engine + 9 unit tests
+- `src-tauri/src/scanners/photo_library.rs` — `library_kind`, `is_skipped_dir`, `file_stat`, `FileStat` → `pub(crate)` (no behaviour change)
+- `src-tauri/src/scanners/mod.rs`, `commands.rs`, `lib.rs` — module + `duplicate_report` command
+- `src-tauri/examples/probe_duplicates.rs` **(new)**
+
+**Tests:** +9 new, all passing — same name different content NOT duplicates; different names same content ARE duplicates (3 copies, verified, reclaimable = 2×size); same head+tail different middle split by full hash; hard links counted once (+ alias attached when a real copy exists); cloud placeholders never opened; every copy Protected + keep-suggestion avoids Downloads; min-size + file-type respected; overlapping roots don't self-duplicate + missing root reported; library packages never entered.
+- **Expected on macOS: 68/68** (59 + 9). Not run on a Mac.
+- **Linux: 47/49** — same 2 pre-existing macOS-only registry failures noted in Session 8.
+- Synthetic smoke run (Linux): 109 MB hashed in 2.1 s (debug build); hard link collapsed; keep-suggestion chose `Documents/Projects` over `Downloads`.
+
 ### Session 8 (2026-12-16) — Phase 7 ✅ Photos + media intelligence
 
 **Shipped (macOS + Windows code paths; verified on Linux CI-equivalent — see Tests):**

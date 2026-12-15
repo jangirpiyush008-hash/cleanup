@@ -236,6 +236,99 @@ pub struct VolumeStats {
     pub used: u64,
 }
 
+// ─── Phase 8a: Exact duplicate engine ─────────────────────────────
+
+/// Same three-tier semantics as every other domain. Phase 8a never makes a
+/// duplicate deletable: every copy found in a personal folder is
+/// `Protected`; the engine only *recommends* which copy to keep.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DuplicateClass {
+    Protected,
+    Review,
+    Safe,
+}
+
+/// One physical copy (one inode) inside a duplicate group.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateFile {
+    pub path: String,
+    pub root_label: String,
+    pub size_bytes: u64,
+    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
+    /// Other paths that are hard links to this same inode. Deleting one of
+    /// them frees nothing, so they are never counted as extra copies.
+    pub hard_link_aliases: Vec<String>,
+    pub class: DuplicateClass,
+    pub reason: String,
+}
+
+/// A set of ≥2 distinct inodes with byte-identical content.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    /// Hex SHA-256 of the content.
+    pub sha256: String,
+    pub size_bytes: u64,
+    /// Lower-case extension shared by every member ("" if none).
+    pub file_type: String,
+    pub files: Vec<DuplicateFile>,
+    /// size_bytes × (files.len() − 1): what removing all but one copy frees.
+    pub reclaimable_bytes: u64,
+    /// Index into `files` of the copy the engine would keep, if asked.
+    /// Recommendation only — never auto-applied.
+    pub suggested_keep: Option<usize>,
+    pub suggestion_reason: String,
+    /// True if stage 4 (byte-for-byte compare) ran and confirmed the group.
+    pub verified_byte_equal: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateRootReport {
+    pub label: String,
+    pub path: String,
+    /// "scanned" | "partial" | "skipped-permission" | "missing" | "cancelled"
+    pub status: String,
+    pub files_considered: u64,
+    pub subpaths_skipped_permission: u64,
+}
+
+/// Funnel counters — how many files survived each stage.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DuplicateStats {
+    /// Regular files ≥ min size, after hard-link collapse.
+    pub files_considered: u64,
+    /// Stage 1: files sharing (size, type) with at least one other file.
+    pub stage1_candidates: u64,
+    /// Stage 2: files sharing a head+tail fingerprint.
+    pub stage2_candidates: u64,
+    /// Stage 3: files fully hashed.
+    pub stage3_hashed: u64,
+    pub bytes_hashed: u64,
+    pub groups: u64,
+    /// Total copies across all groups (each group contributes n).
+    pub duplicate_files: u64,
+    pub reclaimable_bytes: u64,
+    pub hard_links_collapsed: u64,
+    /// Skipped so we never force an iCloud / OneDrive download.
+    pub skipped_cloud_placeholders: u64,
+    pub skipped_unreadable: u64,
+    /// Groups dropped by stage 4 despite matching SHA-256 (should be 0).
+    pub verify_mismatches: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub min_size_bytes: u64,
+    pub roots: Vec<DuplicateRootReport>,
+    /// Sorted by reclaimable bytes, largest first. Capped (see `groups_truncated`).
+    pub groups: Vec<DuplicateGroup>,
+    pub groups_truncated: bool,
+    pub stats: DuplicateStats,
+    pub coverage: CoverageReport,
+}
+
 // ─── Phase 7: Photos + media intelligence ─────────────────────────
 
 /// Same three-tier semantics as every other domain enum. Phase 7 is

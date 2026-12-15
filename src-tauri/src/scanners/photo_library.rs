@@ -114,7 +114,7 @@ fn classify_extension(ext: &str) -> Option<(MediaKind, &'static str)> {
 }
 
 /// Directory name → (library_kind, label) if it is a media library package.
-fn library_kind(dir_name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn library_kind(dir_name: &str) -> Option<(&'static str, &'static str)> {
     let n = dir_name.to_ascii_lowercase();
     if n.ends_with(".photoslibrary") || n.ends_with(".migratedphotolibrary") {
         Some(("photos", "Photos library"))
@@ -134,7 +134,7 @@ fn library_kind(dir_name: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// Directories that are never user media and would only add noise / time.
-fn is_skipped_dir(dir_name: &str) -> bool {
+pub(crate) fn is_skipped_dir(dir_name: &str) -> bool {
     let n = dir_name.to_ascii_lowercase();
     n.ends_with(".app") || n == "node_modules" || n == ".git" || n == ".trash"
 }
@@ -158,16 +158,16 @@ pub fn is_cloud_placeholder(size: u64, blocks: u64, flags: u32) -> bool {
 }
 
 /// What we need from `lstat`, gathered per-platform.
-struct FileStat {
-    size: u64,
-    allocated: u64,
-    placeholder: bool,
+pub(crate) struct FileStat {
+    pub(crate) size: u64,
+    pub(crate) allocated: u64,
+    pub(crate) placeholder: bool,
     /// (dev, ino) for files with more than one hard link; None otherwise.
-    link_key: Option<(u64, u64)>,
+    pub(crate) link_key: Option<(u64, u64)>,
 }
 
 #[cfg(unix)]
-fn file_stat(md: &std::fs::Metadata) -> FileStat {
+pub(crate) fn file_stat(md: &std::fs::Metadata) -> FileStat {
     use std::os::unix::fs::MetadataExt;
     #[cfg(target_os = "macos")]
     let flags = {
@@ -187,7 +187,7 @@ fn file_stat(md: &std::fs::Metadata) -> FileStat {
 }
 
 #[cfg(windows)]
-fn file_stat(md: &std::fs::Metadata) -> FileStat {
+pub(crate) fn file_stat(md: &std::fs::Metadata) -> FileStat {
     use std::os::windows::fs::MetadataExt;
     // OneDrive Files-On-Demand / offline attributes.
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
@@ -211,7 +211,7 @@ fn file_stat(md: &std::fs::Metadata) -> FileStat {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn file_stat(md: &std::fs::Metadata) -> FileStat {
+pub(crate) fn file_stat(md: &std::fs::Metadata) -> FileStat {
     FileStat { size: md.len(), allocated: md.len(), placeholder: false, link_key: None }
 }
 

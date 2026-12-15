@@ -313,6 +313,28 @@ pub async fn browser_data_report() -> Result<crate::models::BrowserDataReport, S
 }
 
 /// Phase 5b: Telegram / Discord / Slack / Teams / Zoom analysis.
+/// Phase 8a: exact-duplicate report over the personal folders. Read-only;
+/// every copy is Protected; the keep-suggestion is a recommendation only.
+/// `min_size_bytes` defaults to 1 MB.
+#[tauri::command]
+pub async fn duplicate_report(
+    min_size_bytes: Option<u64>,
+) -> Result<crate::models::DuplicateReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ctx = ScanContext::new(
+            uuid::Uuid::new_v4().to_string(),
+            ScanMode::Deep,
+            None,
+            cancel,
+            None,
+        );
+        crate::scanners::duplicates::build(&ctx, min_size_bytes)
+    })
+    .await
+    .map_err(|e| format!("duplicate_report task failed: {}", e))
+}
+
 /// Phase 7: informational photos + media report over ~/Pictures,
 /// ~/Movies (Videos on Windows) and ~/Downloads. Read-only, stat-only;
 /// produces no cleanup candidates.

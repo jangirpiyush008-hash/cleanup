@@ -29,6 +29,7 @@ uuid             = { version = "1", features = ["v4"] } # scan session IDs
 plist            = "1.7"              # macOS Info.plist parsing (binary + XML)
 thiserror        = "1"
 chrono           = { version = "0.4", features = ["serde"] }
+sha2             = "0.10"             # Phase 8: streaming SHA-256 for duplicate detection
 
 [target.'cfg(unix)'.dependencies]
 libc             = "0.2"
