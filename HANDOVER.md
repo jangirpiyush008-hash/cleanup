@@ -1,21 +1,21 @@
-# Mac Cleaner 3.0 — Handover to the next Claude session
+# Mac Cleaner — Handover to the next Claude session
 
-You (the receiving Claude) are picking up a multi-phase refactor already 7 phases in. Read this document completely before writing any code. Your north-star rules, the repo conventions, the honest state of every phase, and the handback protocol are all here.
+You (the receiving Claude) are picking up a shipped product. Read this document completely before writing any code.
 
-**Date of handover:** 2026-12-16
-**Last commit on `main`:** `b781e9d` — Phase 6: browser data scanner
-**Tests at handover:** 52/52 passing
+**Date of this revision:** 2026-12-17
 **Repo:** https://github.com/jangirpiyush008-hash/cleanup
-**Local clone:** `/Users/piyushjangir/Documents/MacCleaner-work/cleanup`
+**Local clone (on the user's Mac):** `~/Documents/MacCleaner-work/cleanup`
+**Current published version:** **v3.0.2** (DMG live on https://cleanup-production-7d91.up.railway.app)
+**Tests at this revision:** **121/121 passing on macOS** (all 22 macOS-only tests now exercised; HEIC/ImageIO FFI verified)
 
 ---
 
 ## 0. The user — read this first
 
-- Name: Piyush Jangir. Dev Mac. GitHub user `jangirpiyush008-hash`.
-- This is an **existing, installed, working product he uses daily**. Do NOT rebuild from scratch, do NOT rename "Mac Cleaner", do NOT change the bundle id (`dev.stackpicks.maccleanup`) unless a phase explicitly justifies it.
-- He prefers direct, honest, tight communication. No fluff, no apologies, no "I understand". Lead with what you did; follow with what to do next.
-- He's running into token limits across chats. Keep output dense and skip restating what's already written in `DEVELOPMENT_PROGRESS.md`.
+- GitHub user: `jangirpiyush008-hash`. Dev Mac. Ask him for his git commit email if `git config user.email` isn't already set in his clone — this doc deliberately avoids embedding it.
+- This is his **daily-used product**. Do NOT rebuild from scratch. Do NOT rename "Mac Cleaner". Bundle id is `dev.stackpicks.maccleanup` — keep it.
+- He prefers direct, tight communication. Lead with the result, then what's next.
+- Token-conscious — don't restate what's in `DEVELOPMENT_PROGRESS.md`, `AUDIT_V3_1.md`, or `HANDBACK.md`.
 
 ---
 
@@ -25,348 +25,272 @@ You (the receiving Claude) are picking up a multi-phase refactor already 7 phase
 |---|---|
 | Name | **Mac Cleaner** (not "StackPicks Cleanup", not "MacCleanup") |
 | Publisher | StackPicks |
-| Stack | **Tauri 2 + Rust** backend, plain HTML/CSS/JS frontend (no React/Vue yet) |
-| Platforms | macOS + Windows (both must keep building) |
-| Promise | **Safe, local, read-only scan; deletion only to Trash; no network; no telemetry; no sudo** |
-
-If you ever consider breaking any of those promises, stop and ask the user.
+| Stack | **Tauri 2 + Rust** backend, plain HTML/CSS/JS frontend (no bundler, no React/Vue) |
+| Platforms | macOS (shipping) + Windows (compiles, not shipping) |
+| Promise | Safe, local, read-only scan; deletion only to Trash; no network except updater; no telemetry; no sudo |
 
 ---
 
-## 2. Non-negotiable rules (every phase)
+## 2. Non-negotiable rules (every phase, forever)
 
-1. **Safety core is immutable surface area.** Never regress `ProtectedPaths`, `DeletionEngine`, or `CommandSafetyValidator`. Extend, don't replace.
-2. **Honesty over appearance.** If you can't read a path (`EACCES`), the report says *skipped_permission*, never silently "0 bytes" or "not installed". Every new scanner must distinguish these.
-3. **Read-only by default.** New scanners `stat()` and classify. They never open SQLite, never parse plist contents of passwords, never touch encryption keys.
-4. **Trash only.** The only deletion path is `trash::delete`. Never `rm -rf`. Never `sudo`. Never `fs::remove_*` directly.
-5. **Scan-session IDs are enforced.** `cleanup()` rejects a `CleanupRequest` whose `session_id` doesn't match the current `ScanReport`.
-6. **No network calls.** No `reqwest`, no `hyper`, no `ureq`. No remote fonts (Google Fonts already removed — don't re-add).
-7. **Conservative classification.** Anything unknown stays Protected. We'd rather miss junk than delete a chat / password / photo.
-8. **Three-tier classification everywhere** — `Protected | Review | Safe`. Per-domain enums allowed (`WhatsAppClass`, `MessagingDataClass`, `BrowserDataClass`) but semantics identical.
-9. **One phase per session.** Commit at phase end. Push to `origin/main`. Update `DEVELOPMENT_PROGRESS.md`.
-10. **Cross-platform compiles must stay green.** `#[cfg(target_os = "macos")]` / `#[cfg(target_os = "windows")]` guards around platform-specific code, with graceful fallback for the other.
+1. **Safety core is immutable.** Never regress `ProtectedPaths`, `DeletionEngine`, `CommandSafetyValidator`, `safety/fingerprint.rs`. Extend; don't replace.
+2. **Honesty over appearance.** `skipped_permission` is never silently "0 bytes" or "not installed".
+3. **Read-only by default.** New scanners `stat()` and classify. Never open SQLite, never parse password files.
+4. **Trash only.** Only deletion path is `trash::delete`. Never `rm`, `fs::remove_*`, `sudo`.
+5. **Scan session IDs** are enforced. `cleanup()` rejects a `CleanupRequest` whose `session_id` doesn't match the current `ScanReport`.
+6. **Fingerprint preflight** runs before every real deletion (`safety/fingerprint.rs` + `cleanup_preflight`). Don't skip it.
+7. **No network calls** except the updater endpoint and (at build-time) the Dockerfile's curl for the DMG. No `reqwest`, no analytics.
+8. **Conservative classification.** Unknown → **Review**, not SafeToClean. v3.0.1 enforced this for `~/Library/Caches/*`; keep flipping the default wherever similar logic appears.
+9. **Three-tier semantics everywhere** — `Protected | Review | Safe`. Per-domain enums (`WhatsAppClass`, `MessagingDataClass`, `BrowserDataClass`) all mean the same thing.
+10. **Cross-platform compile stays green.** `#[cfg(target_os = "macos")]` guards + no-op Windows fallback.
 
 ---
 
-## 3. Repo layout quick reference
+## 3. Phase scoreboard (current truth)
 
+| # | Phase | Status | Commit |
+|---|---|---|---|
+| 1 | Repository audit + baseline (21 tests) | ✅ | `c524dbe` |
+| 2 | Filesystem discovery: modes, cache, cancel, progress, session IDs | ✅ | `73c7020` |
+| 3 | Permission manager (macOS FDA probe + Windows elevation) | ✅ | `0d4b7fa` |
+| 4a | Application inventory (macOS) | ✅ | `e37d786` |
+| 5a | WhatsApp analyzer (7 categories, 3 root probes) | ✅ | `b98aabd` |
+| 5b | Messaging apps (Telegram/Discord/Slack/Teams/Zoom) | ✅ | `96c63ad` |
+| 6 | Browser data scanner (7 browsers, multi-profile) | ✅ | `b781e9d` |
+| 7 | Photos + media intelligence | ✅ | `f252b12` |
+| 8a | Exact duplicates (5-stage SHA-256 + hard-link dedup) | ✅ | `a11b636` |
+| 8b | Near-duplicates (perceptual dHash) | ✅ | `9e3a897` |
+| 8c | HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO | ✅ | `f0ba988` |
+| 9 | Storage explorer + treemap + large files + custom roots | ✅ | `10d4cc7` |
+| 10 | Deletion safety hardening (fingerprints, preflight, SHA path_id) | ✅ | `a5ccfd3` |
+| 11a+b | 3D MacBot + redesigned desktop app (21 screens, real IPC) | ✅ | `691ea87` |
+| 11c | Website redesign (direct Mac download, roaming MacBot) | ✅ | `62508bc` |
+| 12 | MacBot progress — SQLite XP/levels/achievements | ✅ | `7836d7f` |
+| 13 | Integration: stoppable reports, custom folders, e2e tests | ✅ | `e0ed789` |
+| 14 | Testing + benchmarks + security review + CSP | ✅ | `a928dc1`, `72d0e1d` |
+| 15 | **Release 3.0.0** — signed release workflow, published DMG | ✅ | `a825c2c`, `5a869a5`, `46d22f4` |
+| 3.0.1 | Unknown caches → Review; Claude Code bundle awareness; macOS temp allow-list | ✅ | `8b30ee9` |
+| 3.0.2 | **In-app updater** via `tauri-plugin-updater` + signed `latest.json` | ✅ | `cd0b14f`, `d701c1e`, `9db7e85` |
+| 4b | Windows app inventory | 🟡 **deferred** (Windows not shipping) |
+| 6b | Per-cookie expired/active analysis | 🟡 **deferred** (would need SQLite open on Cookies files) |
+| v3.1 | True full-system deep scan + file-level WhatsApp explorer + per-app vendor scanners (Spotify, Steam, Adobe, Claude, Office, …) + 4-bucket cleanup center + treemap UI | ⏳ **See `AUDIT_V3_1.md` for the scanner coverage matrix + prioritised backlog** |
+
+---
+
+## 4. Current architecture — what you're working inside
+
+### Backend (Rust, Tauri 2)
 ```
-cleanup/
-├── DEVELOPMENT_PROGRESS.md    ← authoritative progress log — READ THIS SECOND
-├── HANDOVER.md                ← this file
-├── README.md                  ← user-facing docs (don't touch unless phase says)
-├── src/                       Frontend (HTML/CSS/JS, pre-rewrite)
-│   ├── index.html             ← Google Fonts already removed; keep local
-│   ├── main.js                ← 1200+ LOC; onAction() switch is the dispatcher
-│   └── styles.css
-├── src-tauri/
-│   ├── Cargo.toml             ← deps: tauri 2, rayon, uuid, plist, sysinfo, trash, walkdir
-│   ├── tauri.conf.json        ← product name + bundle id + CSP (currently null)
-│   ├── capabilities/default.json
-│   ├── examples/              ← per-phase probe_*.rs utilities for live verification
-│   │   ├── probe_live.rs       (FDA probe — Phase 3)
-│   │   ├── probe_inventory.rs  (app inventory — Phase 4a)
-│   │   ├── probe_whatsapp.rs   (WhatsApp analyzer — Phase 5a)
-│   │   ├── probe_messaging.rs  (Telegram/Discord/… — Phase 5b)
-│   │   └── probe_browser.rs    (browser data — Phase 6)
-│   └── src/
-│       ├── lib.rs             ← Tauri entry; register new commands here
-│       ├── main.rs
-│       ├── commands.rs        ← IPC surface — add new #[tauri::command]s here
-│       ├── models.rs          ← ALL serde types; append per phase, don't restructure
-│       ├── platform/
-│       │   ├── mod.rs          (home(), home_volume_stats(), is_app_running())
-│       │   └── permissions.rs  (Phase 3 FDA probe + Windows elevation query)
-│       ├── safety/
-│       │   ├── protected_paths.rs   ← two-tier SUBTREES vs FOLDERS model
-│       │   ├── deletion.rs          ← Trash-only engine; re-checks at delete time
-│       │   └── command_validator.rs ← shell allowlist
-│       └── scanners/
-│           ├── mod.rs                       ← trait + mode registry
-│           ├── context.rs                   ← ScanContext (cancel + cache + progress)
-│           ├── application_inventory.rs     (Phase 4a)
-│           ├── whatsapp_analyzer.rs         (Phase 5a — DO NOT remove, spec rule)
-│           ├── whatsapp_protected.rs        ← original Phase-1 scanner, KEEP IT
-│           ├── messaging_apps.rs            (Phase 5b)
-│           ├── browser_data.rs              (Phase 6)
-│           └── {13 existing scanners}        (browser_cache, npm_cache, etc.)
-└── SwiftReference/            ← archived SwiftUI prototype, don't touch
+src-tauri/src/
+├── lib.rs          Tauri entry + plugin wiring (opener, dialog, updater, process)
+├── main.rs         thin wrapper
+├── commands.rs     25 #[tauri::command] IPC handlers
+├── models.rs       all serde types; append-only
+├── progress.rs     SQLite XP / levels / activity log (Phase 12)
+├── platform/
+│   ├── mod.rs      home(), volume stats, is_app_running()
+│   ├── permissions.rs    FDA probe + Windows elevation
+│   └── imageio.rs  macOS ImageIO FFI for HEIC/RAW decoding
+├── safety/
+│   ├── protected_paths.rs    two-tier deny-list + /var/folders allowed (v3.0.1)
+│   ├── deletion.rs           Trash-only engine with symlink + size checks
+│   ├── command_validator.rs  shell allow-list
+│   └── fingerprint.rs        scan-time fingerprints + delete-time verify (Phase 10)
+└── scanners/
+    ├── mod.rs                Scanner trait + mode-aware registry
+    ├── context.rs            ScanContext (cancel + cache + progress + coverage)
+    ├── application_inventory.rs  (Phase 4a)
+    ├── whatsapp_analyzer.rs      (Phase 5a — deep)
+    ├── whatsapp_protected.rs     (Phase 1 — simple; kept per spec)
+    ├── messaging_apps.rs         (Phase 5b)
+    ├── browser_data.rs           (Phase 6)
+    ├── photo_library.rs          (Phase 7)
+    ├── duplicates.rs             (Phase 8a)
+    ├── near_duplicates.rs        (Phase 8b)
+    ├── storage_explorer.rs       (Phase 9)
+    ├── large_files.rs            (Phase 9 rewrite — user-configurable threshold)
+    └── {dev/editor/homebrew/xcode-sims/docker/npm/uv/temp/logs/ios-backups/app-cache/browser-cache}
+```
+
+### Frontend (plain HTML/CSS/JS)
+```
+src/
+├── index.html      bundled fonts, bundled Three.js, strict CSP
+├── main.js         state object + ACTIONS dispatcher
+├── app.css
+├── brand/          synced to landing/brand by `npm run brand:sync`
+├── lib/            ipc.js, fmt.js, html.js, robot-host.js, sfx.js, activity.js
+└── views/
+    ├── shell.js    nav + routes
+    ├── home.js     dashboard
+    ├── scan.js     scan + results + preflight + cleanup flow
+    ├── data.js     per-topic reports (apps/whatsapp/browsers/messaging/media/duplicates/storage)
+    └── system.js   permissions + settings + robot profile + About
+```
+
+### Website
+```
+landing/           served by Node from a Docker container on Railway
+Dockerfile         fetches the latest DMG from GitHub Releases at build time
+```
+
+### Release pipeline
+```
+.github/workflows/release-mac.yml
+├── check          detects whether v$VERSION DMG is on the release yet
+├── dmg            macos-15, universal build, signed with ed25519 updater key, uploads DMG + sha256 + sig + latest.json
+└── redeploy       pushes empty commit so Railway rebuilds the website
 ```
 
 ---
 
-## 4. Commands you'll use every session
+## 5. Commands you'll use every session
 
 ```bash
-# From repo root (/Users/piyushjangir/Documents/MacCleaner-work/cleanup):
-cd src-tauri && cargo build --lib          # compile check
-cd src-tauri && cargo test --lib           # run all unit tests (must stay ≥52 passing)
-cd src-tauri && cargo run --example probe_<name>   # live-probe your work on this Mac
+# From repo root:
+cd src-tauri && cargo build --lib
+cd src-tauri && cargo test --lib        # must stay ≥121 on macOS
+cd src-tauri && cargo run --example probe_<name>   # live probes per phase
+cd src-tauri && cargo test --release    # full matrix including e2e
 
-# At repo root:
-git status
+# Git — ask the user for his commit email if not already set in config:
 git add -A
-git -c user.email="jangir.piyush008@gmail.com" -c user.name="Piyush Jangir" commit -m "..."
-git push origin main
+git commit -m "..."                     # respects local user.email / user.name
+git push origin main                    # triggers release-mac.yml if version bumped
 ```
 
-**Commit author attribution** (required for every commit you make):
+**Every commit** ends with:
 ```
 Co-Authored-By: Claude <noreply@anthropic.com>
 ```
-(Use whatever your Claude model string is if you want to be specific — `Opus 4.7`, `Opus 4.5`, etc.)
+(Use the specific model string if you want — `Opus 4.7`, etc.)
 
 ---
 
-## 5. Phase status at handover
+## 6. The release pipeline (how the user actually gets your work)
 
-Full detail per phase is in `DEVELOPMENT_PROGRESS.md`. Quick scoreboard:
+**Version bump → push → ~15 min → user has it.** Here's the chain:
 
-| # | Phase | Status | Commit | Notes |
-|---|---|---|---|---|
-| 1 | Audit + baseline | ✅ | `c524dbe` | 21/21 tests at start; 10 safety issues flagged |
-| 2 | Filesystem discovery (modes, cache, cancel, progress, session IDs) | ✅ | `73c7020` | Also removed Google Fonts CDN leak |
-| 3 | Permission manager (macOS FDA + Windows elevation) | ✅ | `0d4b7fa` | FDA probe is the probe-and-observe pattern; never touches TCC |
-| 4a | Application inventory (macOS) | ✅ | `e37d786` | 66 apps on dev Mac; Claude Desktop = 15 GB |
-| 4b | Application inventory (Windows registry) | 🟡 **deferred** | | Takes `winreg` crate; small/self-contained; do alongside release prep |
-| 5a | WhatsApp analyzer | ✅ | `b98aabd` | 29.4 GB iCloud backup surfaced on dev Mac |
-| 5b | Messaging apps (Telegram/Discord/Slack/Teams/Zoom) | ✅ | `96c63ad` | Profile-driven; 139 MB Teams cache on dev Mac |
-| 6 | Browser data scanner (7 browsers, multi-profile) | ✅ | `b781e9d` | 12 Arc profiles, 839 MB on dev Mac |
-| 6b | Per-cookie expired/active analysis | 🟡 **deferred** | | Needs `rusqlite` + `.binarycookies` parser. Until then cookies stay Protected. |
-| 7 | Photos + media intelligence | ✅ | Phase 7 commit | `media_report` + `probe_photos`; dev-Mac probe still to run (built in Linux cloud session) |
-| 8a | Exact duplicate engine (5-stage, SHA-256, hard links) | ✅ | Phase 8a commit | `duplicate_report` + `probe_duplicates`; dev-Mac probe still to run |
-| 8b | Perceptual near-duplicates (dHash) | ✅ | Phase 8b commit | `near_duplicate_report`; HEIC/WebP not decoded yet (counted unsupported); dev-Mac probe still to run |
-| 8c | HEIC/HEIF/WebP/AVIF/RAW via macOS ImageIO + EXIF orientation | ✅ | Phase 8c commit | No new crates; FFI type-checked for macOS but **not yet executed** — run `cargo test --lib heic` on the Mac. Also fixed Windows build (missing `windows` features since Phase 3) |
-| 9 | Storage explorer + treemap data + large files + custom roots | ✅ | Phase 9 commit | `storage_explorer`, `large_file_presets`; CustomFolder/ExternalDrive modes now actually scan; dev-Mac probe still to run |
-| 10 | Deletion safety hardening | ✅ | Phase 10 commit | Backend now enforces Protected; fingerprint re-verify (mount/inode/mtime/size/hash); SHA-256 ids. **UAC prompt NOT built — conflicts with "no privilege escalation"; awaiting user decision** |
-| 11 | **UI redesign + robot companion** 🔴 | ✅ | 2026-12-15 | Brand kit, 3D MacBot (Blender → GLB, 10 clips, 10 faces, companion mode), 21 app screens on real IPC, real dry run, single-page website with direct Mac download. See session 14 |
-| 12 | Gamification (SQLite persistence) | ✅ | 2026-12-15 | rusqlite (bundled); XP for careful actions, never bytes; levels 1–7; 10 achievements; activity log in SQLite. See session 15 |
-| 13 | Integration / end-to-end wiring | ✅ | 2026-12-15 | Every report screen stoppable (task registry + Stop/Start again); Try again fixed; custom folders for duplicates/media; Tauri-free `scan_blocking`; `tests/e2e.rs` scan → dry run → Trash in a sandboxed home. See session 16 |
-| 14 | Testing, benchmarking, security review | ✅ | 2026-12-15 | 101 unit + 5 e2e green (Linux), mac/win type-check clean; security review fixes (bounded decoding, no DB opens, off-limits content, temp roots, least-privilege capabilities, hardened site server); cold/warm benchmarks via `scripts/bench.sh`. App CSP set (user-approved); hardenedRuntime left for release. See session 17 |
-| 15 | **Production release** (signing, notarization, installers) | ⏳ | | **Hand back to the originating session for this** — see §10 |
+1. You edit a file. Bump version in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json`, and in `Dockerfile` (MAC_URL + RELEASE_TAG + inline cache-bust key — all three must change).
+2. `cargo update -p maccleanup` to refresh Cargo.lock.
+3. Commit + push to `main`.
+4. GitHub Actions `release-mac.yml` fires:
+   - `check` — sees DMG for new version missing → `need=true`
+   - `dmg` — macos-15 runner, universal build (~10 min), signs with ed25519 (requires `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets — set), produces `MacCleanup-X.Y.Z-universal.dmg` + `.sha256` + `.sig` + `latest.json`, uploads to GH release
+   - `redeploy` — pushes empty commit to main so Railway rebuilds the Docker image with the new DMG
+5. Railway rebuilds. **Important:** the inline `RUN echo "release-tag-key: vX.Y.Z"` in `Dockerfile` must change per version or Railway reuses the stale `curl` layer. Bumping that string is part of every release.
+6. Website serves the new DMG; `latest.json` is live at `.../releases/latest/download/latest.json`.
+7. Users with v3.0.2+ installed see the update in Settings → About on next launch (or when they click Check now).
+
+### Gotchas I burned time on (don't repeat)
+- **macos-14 runner retired.** Workflow pins `macos-15`.
+- **Step-level `env:` isn't ready at step-level `if:` time.** The signing step's `if: env.TAURI_SIGNING_PRIVATE_KEY != ''` evaluates before the env is populated → step skipped. Move the env to the **job level**. Done in `9db7e85`.
+- **Railway's Docker cache doesn't invalidate on ARG changes alone** — BuildKit hashes raw RUN command text. The `echo "release-tag-key: v..."` inside the RUN command text is the only reliable cache-bust. Change it every release.
+- **The automated "redeploy" commit is empty.** It triggers Railway to try to deploy but does NOT change the Dockerfile. Without the inline cache-bust key, Railway rebuilds with cached layers → serves stale DMG.
 
 ---
 
-## 6. Phase briefs (what to build when you get there)
+## 7. What's live right now (v3.0.2, verified 2026-12-17)
 
-### 6.1 Phase 7 — Photos + media intelligence
+### Current published artefacts
 
-**Scope:** `src-tauri/src/scanners/photo_library.rs` and supporting models.
+| | |
+|---|---|
+| Latest DMG | https://github.com/jangirpiyush008-hash/cleanup/releases/download/v3.0.2/MacCleanup-3.0.2-universal.dmg |
+| Size | 11,739,319 bytes (~11.2 MB) |
+| SHA-256 | published as `.sha256` next to the DMG |
+| Updater signature | `MacCleanup-3.0.2-universal.dmg.sig` (ed25519, 420 B) |
+| Updater manifest | https://github.com/jangirpiyush008-hash/cleanup/releases/latest/download/latest.json |
+| Website download | https://cleanup-production-7d91.up.railway.app/download/mac |
+| GitHub release page | https://github.com/jangirpiyush008-hash/cleanup/releases/tag/v3.0.2 |
 
-Discover: JPEG, PNG, HEIC, HEIF, TIFF, RAW, WebP, GIF, MP4, MOV, MKV. Walk accessible media-heavy locations: `~/Pictures`, `~/Movies`, `~/Downloads`. Skip the Photos.app library internals (`*.photoslibrary/`) — only report its total size, never traverse. Report:
+### Release pipeline state
 
-- Per-type counts and totals (photos / videos / audio / docs)
-- Largest videos (top 20)
-- Large photos (top 20)
-- "Cloud-only" HEIC placeholders (`st_blocks == 0` even when `st_size > 0`)
+| | |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` GH secret | ✅ set |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` GH secret | ✅ set (empty — key has no password) |
+| `release-mac.yml` workflow | ✅ working end-to-end: check → dmg (sign + latest.json) → redeploy |
+| Last successful run | `49796609859` (signing step **success**, not skipped) |
+| Railway Docker cache | ✅ bust working (via inline `release-tag-key` in RUN) |
+| Website serves 3.0.2 | ✅ confirmed via `/api/downloads` |
 
-Classification: Media in personal folders → **Protected** (same as `LargeFilesScanner`). This module is **informational only** — user clicks through to Finder to delete.
+### Verified behaviours (as of this handover)
 
-**Non-goals:** No preview rendering, no thumbnail generation, no cloud upload. Local analysis only.
+- **In-app updater** fully wired. User clicks Settings → About → "Check now" → updater polls `latest.json` → signature verified against embedded public key → downloads new DMG → relaunches on new version. Pipeline is ready for v3.0.3+ users to auto-install.
+- **121/121 tests passing on macOS** (`cargo test --lib`). The 22 macOS-only tests that the other Claude never ran (ImageIO FFI, FDA probe, macOS registries in browser/messaging/app-inventory scanners) are now verified on real hardware.
+- **5/5 end-to-end tests passing** (`cargo test --release --test e2e`).
+- **macOS temp allow-list fixed** — `/var/folders` + `/private/var/folders` added to `is_within_any_temp` in `safety/protected_paths.rs`. Previously broke 5 tests on real Macs.
+- **Unknown Caches default to Review** (was SafeToClean). Fix in `scanners/app_cache.rs`. "Select Safe items" no longer auto-ticks unattributed ≥50 MB folders under `~/Library/Caches`.
+- **Claude Code vm_bundles awareness** — `scanners/dev_cache.rs` now includes `~/Library/Application Support/Claude/vm_bundles` + `Cache` + `Cache.noindex`. Surfaces 11+ GB of sandbox snapshots on heavy users (confirmed on dev Mac).
 
-**Live probe:** `cargo run --example probe_photos`.
+### Known gaps (nothing broken, just not done)
 
-**Tests to add:** at least 3 — photos-library-never-traversed, totals sum, cloud-placeholder detection.
-
-### 6.2 Phase 8 — Duplicate engine 🔴 (multi-session)
-
-5-stage per spec:
-
-1. Group by `(size, file_type)`.
-2. Partial fingerprint (first 64 KB + last 64 KB).
-3. Full streaming SHA-256 (use `sha2` crate; 64 KB buffer; never load whole file).
-4. Verify byte equality (optional, after SHA match).
-5. Hard-link detection via `st_ino` + `st_dev` on the same filesystem — don't double-count.
-
-**Near-duplicate (separate, optional):** perceptual hash for images via `image` + `img_hash` crates. **Recommendation-only** — never auto-selectable.
-
-Dedup never deletes personal files. Default decision for "which copy to keep" = user picks. If the user asks the engine to pick, pick the oldest copy in a project directory over the newest in Downloads (bias to stability, never certainty).
-
-**Store fingerprints in SQLite** (incremental re-scan — Phase 11 brings SQLite).
-
-Tests critical:
-- Same name different content → NOT duplicates
-- Different names same content → ARE duplicates
-- Hard links counted once
-- Near-duplicate never flagged as exact
-
-Split into **Phase 8a** (exact duplicates + hard-link dedup) and **Phase 8b** (perceptual near-duplicate).
-
-### 6.3 Phase 9 — Storage explorer + large files + treemap
-
-- `src-tauri/src/scanners/storage_explorer.rs`: treemap data structure with real `st_blocks` (apparent vs allocated size).
-- Large-file revamp with user-configurable thresholds (100 MB / 250 MB / 500 MB / 1 GB / 5 GB / 10 GB / custom).
-- **First consumer of `ctx.custom_root`** — the `CustomFolder` and `ExternalDrive` scan modes need this scanner.
-
-### 6.4 Phase 10 — Deletion safety hardening
-
-- Mount-boundary check (reject deletions that cross filesystems between scan and delete).
-- Content-hash check for small files (SHA-256 at scan vs re-check at delete).
-- Mtime check (reject if mtime changed since scan).
-- Per-operation UAC elevation prompt on Windows (deferred from Phase 3).
-- Harden `ScanItem.id` → use SHA-256 of path, not FNV. Keep cross-check at cleanup time.
-
-### 6.5 Phase 11 — Complete UI redesign 🔴 (multi-session)
-
-**This is the biggest phase.** The current frontend is a "motherboard build" — full visual replacement needed:
-
-- Premium dark theme (graphite / midnight blue / cyan / soft violet)
-- Original robot companion with states tied to real backend events (idle, scanning, exploring, discovering, analyzing, protected, warning, cleaning, success, error)
-- Bundled WOFF2 fonts (replace system fallbacks)
-- New navigation: Home / Deep Scan / Full System / App Intelligence / Browser Cleaner / WhatsApp Cleaner / Messaging / Photo Cleaner / Duplicates / Large Files / Storage Explorer / Developer / Junk / Security / History / Settings
-- Every screen must be functional — no placeholder pages
-- Framework: **no React/Vue by default**. Keep vanilla + a lightweight component helper. Only introduce a framework if the user approves.
-- Respect `prefers-reduced-motion`.
-
-Split into **Phase 11a** (design system + home + scan + app-intelligence), **Phase 11b** (browser / whatsapp / messaging / duplicates), **Phase 11c** (storage explorer + settings + permission center + robot animation polish), possibly more.
-
-**Replace the composite `open-permission-settings:<id>` string with structured actions** `{action, payload}` at this point.
-
-### 6.6 Phase 12 — Gamification
-
-SQLite-backed. Tables: `achievements`, `xp_events`, `user_level`. Spec levels 1-7. Never gate functionality. XP for "safe reviews" not "bytes deleted".
-
-### 6.7 Phases 13-14 — Integration / testing
-
-Wire everything together, run the full extended test matrix, benchmark on cold vs warm cache, security pass over every new scanner.
-
-### 6.8 Phase 15 — Release
-
-**HAND BACK TO THE ORIGINATING SESSION for this.** See §10.
+- **App is unsigned (ad-hoc signature only)** — first-launch Gatekeeper prompt ("right-click → Open") persists until Apple Developer ID cert ($99/year) is wired in. User-only step; not blocking anything the updater does.
+- **Website Dockerfile still uses `MAC_FALLBACK_URL=...v0.2.0...`** — safe (fallback never triggers when the current DMG is up), but worth bumping to v3.0.2 at some point so a true outage fails less embarrassingly.
+- **22 macOS-specific tests have now run, but only on one Mac.** CI still runs them only when triggered on a macos-15 runner by the release workflow.
 
 ---
 
-## 7. Critical file conventions (DRY)
+## 8. If the user asks for v3.1
 
-- **New Tauri command** → add in `commands.rs`, register in `lib.rs::invoke_handler!()`.
-- **New serde type** → append to `models.rs` under a `// ─── Phase N: … ───` section marker; don't restructure existing sections.
-- **New scanner** → new file in `scanners/`, add to `pub mod` list in `scanners/mod.rs`, implement `Scanner` trait (takes `&ScanContext`), register in `all_scanners()` if it should run in a standard scan.
-- **Per-phase live verification** → create `src-tauri/examples/probe_<name>.rs` and run with `cargo run --example probe_<name>`. Commit the probe file.
-- **Progress log** → update `DEVELOPMENT_PROGRESS.md` **at the end of every session**, in the order: new session entry → older entries unchanged.
-- **Commit message format** → `Phase N[letter]: <title>` header + sections for *Shipped*, *Deferred*, *Tests*, and the Co-Authored-By trailer. Mirror existing phase commits.
+**Read `AUDIT_V3_1.md` first.** It has the scanner coverage matrix and a prioritised backlog. Headline: v3.0 is a classification engine; v3.1 wants a *discovery* engine (unknown apps, unattributed data bucket, true FullSystem mode different from Deep, file-level WhatsApp explorer, treemap, 4-bucket cleanup center, per-app vendor scanners for Spotify/Steam/Adobe/Claude Desktop/Office).
 
----
+**v3.1 is multi-session work (4-6 weeks estimated).** Do NOT promise to ship all of it in one session. Pick a tier from the audit backlog:
+- **Tier 0** — smoke-test v3.x on the Mac first; this blocks everything else
+- **Tier 1** — small, high-impact fixes (FullSystem ≠ Deep, custom_root to every scanner, `st_blocks` everywhere)
+- **Tier 2** — WhatsApp file-level explorer
+- **Tier 3** — Unattributed data bucket
+- **Tier 4** — new app profiles
 
-## 8. Baseline that must never regress
-
-```
-$ cd src-tauri && cargo test --lib
-...
-test result: ok. 101 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out   (Phase 14, Linux; plus `cargo test --test e2e`: 5 passed)
-```
-
-If your changes drop this number, you've broken something. Fix before committing. Growing the number is expected per phase.
-
-Key tests to keep green:
-- `safety::protected_paths::*` — 12 tests, WhatsApp subtree protection is critical
-- `safety::deletion::*` — 4 tests, size-mismatch + symlink-escape guards
-- `safety::command_validator::*` — 4 tests
-- `scanners::context::*` — 3 tests, measured_size caches / cancel propagates / coverage records
-- `scanners::tests::*` — 3 tests, mode-registry membership
-- `platform::permissions::tests::*` — 4 tests
-- `scanners::application_inventory::tests::*` — 4 tests
-- `scanners::whatsapp_analyzer::tests::*` — 4 tests
-- `scanners::messaging_apps::tests::*` — 6 tests
-- `scanners::browser_data::tests::*` — 7 tests
-
-Live-probe examples (should keep working after your changes):
-- `cargo run --example probe_live` — FDA state
-- `cargo run --example probe_inventory` — top 20 apps
-- `cargo run --example probe_whatsapp` — WhatsApp breakdown
-- `cargo run --example probe_messaging` — 5 messaging apps
-- `cargo run --example probe_browser` — 7 browsers, per-profile
+One phase per session. Commit, push, update `DEVELOPMENT_PROGRESS.md` at the end of each.
 
 ---
 
-## 9. Session protocol
+## 9. Baseline that must never regress
 
-For every session you run:
+- `cargo test --lib` on macOS: **121 passed, 0 failed, 0 ignored**
+- `cargo test --release --test e2e`: 5/5 passing
+- Compile on `aarch64-apple-darwin`, `x86_64-apple-darwin`, and (for parity) `x86_64-unknown-linux-gnu`
 
-1. **Read `DEVELOPMENT_PROGRESS.md`** — the most recent session entry is your starting line.
-2. **Pick ONE phase** from the roadmap (or the current phase's next sub-session). Scope it down ruthlessly — one deliverable per session.
-3. **Build it.** Follow the conventions in §7.
-4. **Add tests.** Every new scanner/module needs regression guards. Don't claim "done" without `cargo test` green.
-5. **Live-probe on the dev Mac.** If the phase produces runtime data, write a `probe_<name>.rs` example and show the user real output.
-6. **Append to `DEVELOPMENT_PROGRESS.md`** — new session entry at the top of the log, with: Shipped ✅ bullets, Deferrals 🟡, New/modified files, Test count.
-7. **Commit + push.** Use the author attribution. Message mirrors existing phase commits.
-8. **Summarise to the user in ≤15 lines.** Lead with headline live finding, not the implementation detail.
-
-Hard rules:
-- Don't batch two phases into one commit. Each phase gets its own commit for revert-ability.
-- Don't skip the live-probe output in the summary — Piyush likes seeing what the scanner found on his real machine.
-- Don't ask permission to update `DEVELOPMENT_PROGRESS.md` or push — those are expected per session.
-- DO ask before: adding a new crate dep bigger than ~2 MB, changing `tauri.conf.json`, introducing a framework in the frontend, breaking cross-platform compile.
+Growing the test count is expected per phase. Shrinking it or disabling tests is not.
 
 ---
 
-## 10. HANDBACK protocol — return path to deployment
+## 10. If a build breaks
 
-**When you've finished all phases 7 through 14** (or when the user says "wrap it"):
-
-Write a file at the repo root called **`HANDBACK.md`** and push it to `main`. Then tell the user: *"Handback written. Open your original Mac Cleaner session in Claude Code and paste the HANDBACK.md — I'll pick it up for Phase 15 (release)."*
-
-**HANDBACK.md must contain:**
-
-```markdown
-# Mac Cleaner 3.0 — Handback for release (Phase 15)
-
-**Date:** <YYYY-MM-DD>
-**Last commit on main:** <sha> — <short message>
-**Total phases shipped since handover:** <n>
-**Current test count:** <N>/<N> passing
-
-## Phases completed since handover
-- Phase 7 — <one-line result>
-- Phase 8a — <...>
-- ...
-
-## New scanners / modules shipped
-<list of new files under src-tauri/src/>
-
-## New Tauri commands
-<list>
-
-## Known regressions / open issues
-- <any test that was removed with reason>
-- <any TODO left in the code with file:line>
-- <any phase intentionally skipped and why>
-
-## Dev-Mac live-probe snapshot
-<paste last successful output of each probe_*.rs example>
-
-## What Phase 15 needs
-- [ ] Apple Developer ID certificate installed in the user's Keychain
-- [ ] Apple-ID app-specific password set as `AC_PASSWORD` for notarytool
-- [ ] Windows code-signing certificate (or deferred to self-signed for v1)
-- [ ] GitHub Actions secrets configured for the build.yml workflow
-- [ ] Bumped version in package.json + Cargo.toml + tauri.conf.json + README
-- [ ] Updated README.md with the new feature set
-- [ ] Draft release notes
-
-## Deferred items to decide before release
-- Phase 4b (Windows app inventory) — ship without, or block release until done?
-- Phase 6b (per-cookie analysis) — ship without, or block release?
-- Phase 12 (gamification) — optional; ship toggled off by default?
-```
-
-The user will bring this file back to the **originating Claude Code session on his Mac** where Phase 15 (signing / notarization / release automation) happens — that session has the OS-level credentials and permission context the release needs.
+- **Compile failure** — `cargo check` locally, fix.
+- **Test failure** — `cargo test --lib 2>&1 | grep FAILED` to find the test, open the file, read the assertion, fix the code OR fix the test if the assertion was wrong (and say so in the commit message).
+- **GitHub Actions failure** — `gh run view <id> --repo jangirpiyush008-hash/cleanup --log-failed | tail -40`.
+- **Railway stuck on old DMG** — bump the inline `release-tag-key` in Dockerfile, push.
 
 ---
 
-## 11. If you get stuck
+## 11. Handback protocol (when you're done with a phase)
 
-- **Can't tell what the user wants?** Default to the smaller, more conservative interpretation. Phase 11 (UI) in particular — don't guess his visual preferences; propose 2 options and ask.
-- **A phase is bigger than one session?** Split it into `Na`, `Nb`, `Nc` in the progress log. Ship what you have; don't fake "done".
-- **Live-probe shows no data?** Check `roots_skipped_permission` first — missing data is usually FDA, not a bug.
-- **Cross-platform compile breaks?** Wrap in `#[cfg(target_os = "macos")]` / `#[cfg(target_os = "windows")]` with a graceful no-op fallback. Keep the baseline green.
-- **New dep?** < 2 MB + well-maintained + MIT/Apache → add freely. Otherwise ask first.
+Write a short summary to `DEVELOPMENT_PROGRESS.md` (append-only, newest at top):
+- What shipped ✅
+- What deferred 🟡
+- Files changed
+- Test count delta
+- A live-probe excerpt if the phase produced runtime behaviour
+
+Then commit + push. Don't wait for approval unless you touched a non-negotiable (safety core, updater key, bundle id, product name).
 
 ---
 
-## 12. Final note
+## 12. Updater signing key (important)
 
-The user trusts the architecture decisions already made in Phases 1-6. Don't relitigate. Don't rename types. Don't restructure `models.rs`. Append, don't rewrite.
+The in-app updater signs releases with an ed25519 key. The **public key is committed** in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`. The **private key lives in GitHub Secrets** as `TAURI_SIGNING_PRIVATE_KEY` (password: empty, stored as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Don't rotate either without a plan — rotating the public key means every installed user has to manually download the next DMG once; the updater will stop verifying signed updates from the old key.
 
-The product's value prop is **safety first** — every classification call must err Protected. A missed junk file is acceptable. Deleting someone's WhatsApp chat or saved password is not.
+The private key also exists in Piyush's password manager. If you need it for a one-off local signing test, ask him.
+
+---
+
+## 13. Final note
+
+The architecture decisions in Phases 1-14 + the 3.0.1/3.0.2 patches are load-bearing. Don't relitigate. Append, don't rewrite.
+
+The user's trust is in the safety guarantees and the honesty of the reports. A missed junk file is acceptable. Deleting a password, chat database, saved photo, or personal document is not.
 
 Good luck. Keep it honest.
