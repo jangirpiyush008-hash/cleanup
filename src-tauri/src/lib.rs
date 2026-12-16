@@ -15,6 +15,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // v3.0.2: in-app updates. The updater polls the endpoint in
+        // tauri.conf.json, verifies the signature against the embedded
+        // public key, and relaunches via tauri_plugin_process::restart.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(SessionState::default())
         .setup(|app| {
             // Phase 12: MacBot progress lives in the app's own data folder

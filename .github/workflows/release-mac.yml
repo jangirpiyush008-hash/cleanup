@@ -81,6 +81,11 @@ jobs:
       - name: Build universal DMG
         env:
           APPLE_SIGNING_IDENTITY: '-'   # ad-hoc signature
+          # v3.0.2: Tauri reads these at build time and signs the bundle
+          # for the in-app updater. Required so subsequent `tauri signer
+          # sign` steps produce a .sig the updater will accept.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
 
       - name: Name it for the website
@@ -89,6 +94,49 @@ jobs:
           PRODUCT=$(node -p "require('./src-tauri/tauri.conf.json').productName")
           cp "src-tauri/target/universal-apple-darwin/release/bundle/dmg/${PRODUCT}_${VERSION}_universal.dmg" "${{ needs.check.outputs.file }}"
           shasum -a 256 "${{ needs.check.outputs.file }}" | tee "${{ needs.check.outputs.file }}.sha256"
+
+      # v3.0.2: Sign the DMG with the ed25519 updater key and emit
+      # latest.json. The updater in each installed copy of Mac Cleaner
+      # polls .../releases/latest/download/latest.json, fetches the
+      # signed DMG, verifies the signature against the embedded public
+      # key, and relaunches. Without TAURI_SIGNING_PRIVATE_KEY set the
+      # step is a no-op — the release still ships, but in-app updates
+      # cannot ratchet forward from this release.
+      - name: Sign DMG and publish latest.json for in-app updater
+        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ needs.check.outputs.version }}"
+          FILE="${{ needs.check.outputs.file }}"
+          npx @tauri-apps/cli signer sign --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$FILE"
+          SIG=$(cat "${FILE}.sig")
+          PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          cat > latest.json <<JSON
+          {
+            "version": "${VERSION}",
+            "notes": "Mac Cleaner ${VERSION}. In-app update.",
+            "pub_date": "${PUB_DATE}",
+            "platforms": {
+              "darwin-x86_64": {
+                "signature": "${SIG}",
+                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
+              },
+              "darwin-aarch64": {
+                "signature": "${SIG}",
+                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
+              },
+              "darwin-universal": {
+                "signature": "${SIG}",
+                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
+              }
+            }
+          }
+          JSON
+          # Keep DMG + sha256 published first, then add sig + latest.json.
+          echo "=== latest.json ===" && cat latest.json
 
       - name: Publish to the GitHub release
         env:
@@ -101,7 +149,11 @@ jobs:
               --title "Mac Cleaner ${VERSION}" \
               --notes "Mac Cleaner ${VERSION}. Universal build (Apple Silicon and Intel), macOS 12 or later. Not notarized yet: the first time, right-click the app and choose Open."
           fi
-          gh release upload "v${VERSION}" "$FILE" "$FILE.sha256" --clobber
+          # Collect everything we produced — some may be missing if signing was skipped.
+          FILES="$FILE $FILE.sha256"
+          [ -f "$FILE.sig" ]   && FILES="$FILES $FILE.sig"
+          [ -f latest.json ]   && FILES="$FILES latest.json"
+          gh release upload "v${VERSION}" $FILES --clobber
 
       - uses: actions/upload-artifact@v4
         with:

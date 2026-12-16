@@ -1,6 +1,6 @@
 [package]
 name = "maccleanup"
-version = "3.0.1"
+version = "3.0.2"
 description = "Safe local disk cleanup for Mac and Windows"
 authors = ["StackPicks"]
 edition = "2021"
@@ -27,6 +27,8 @@ rayon            = "1.10"             # bounded parallelism across scanners
 sysinfo          = "0.31"             # process detection
 uuid             = { version = "1", features = ["v4"] } # scan session IDs
 plist            = "1.7"              # macOS Info.plist parsing (binary + XML)
+tauri-plugin-updater = "2"            # v3.0.2: in-app updates from GitHub releases
+tauri-plugin-process = "2"            # relaunch after update install
 thiserror        = "1"
 chrono           = { version = "0.4", features = ["serde"] }
 rusqlite         = { version = "0.31", features = ["bundled"] } # Phase 12: MacBot progress + activity log (SQLite compiled in)

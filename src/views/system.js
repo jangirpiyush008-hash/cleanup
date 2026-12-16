@@ -150,11 +150,22 @@ export function settings(S) {
       <div class="eyebrow">About</div>
       <p><b>Mac Cleaner</b> ${m.version ? `v${m.version}` : ''} · ${m.platform || ''} ${m.arch || ''} · ${m.scanner_count || '—'} scanners</p>
       <ul class="about__promises">
-        <li>${raw(icon('wifiOff', 'icon icon--sm'))} No network access. No account, no telemetry.</li>
+        <li>${raw(icon('wifiOff', 'icon icon--sm'))} No network access except for update checks and download. No account, no telemetry.</li>
         <li>${raw(icon('eye', 'icon icon--sm'))} Scans are read-only.</li>
         <li>${raw(icon('trash', 'icon icon--sm'))} Cleanup only moves to the Trash, after you confirm.</li>
         <li>${raw(icon('lock', 'icon icon--sm'))} No administrator password, ever.</li>
       </ul>
+      <div class="setting" style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px;">
+        <div>
+          <div class="setting__title">Check for updates</div>
+          <div class="subtle" data-update-status>${S.updateStatus || 'Downloads and verifies a signed update from GitHub, then relaunches.'}</div>
+        </div>
+        <button class="btn ${S.updateReady ? 'btn--primary' : 'btn--secondary'} btn--sm"
+                data-action="${S.updateReady ? 'install-update' : 'check-updates'}"
+                ${S.updateChecking ? 'disabled' : ''}>
+          ${S.updateChecking ? 'Checking…' : (S.updateReady ? `Install v${S.updateVersion}` : 'Check now')}
+        </button>
+      </div>
     </section>`;
 }
 

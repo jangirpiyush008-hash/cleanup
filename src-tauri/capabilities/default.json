@@ -1,11 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Phase 14: least privilege. IPC to our own commands, the folder picker (open only) and Reveal in Finder. No URL opening, no save/message dialogs.",
+  "description": "Phase 14 + v3.0.2: least privilege. IPC to our own commands, the folder picker (open only), Reveal in Finder, and the in-app updater (check + download + install). No URL opening, no save/message dialogs, no shell.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "opener:allow-reveal-item-in-dir",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

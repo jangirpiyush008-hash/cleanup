@@ -51,6 +51,12 @@ const S = {
   dupTab: 'exact',
   dupRoot: null, // Phase 13: null = personal folders
   mediaRoot: null,
+  // v3.0.2: in-app updater
+  updateChecking: false,
+  updateReady: false,
+  updateVersion: null,
+  updateStatus: '',
+  updateHandle: null,  // tauri-plugin-updater Update object once check() resolves
 };
 window.__mc = S; // handy in devtools; holds nothing that isn't already on screen
 
@@ -409,6 +415,62 @@ const ACTIONS = {
   },
   'reset-onboarding': () => { setPref(KEY.onboarded, '0'); S.onboardStep = 0; go('onboarding'); },
   'robot-preview': (d) => robot.react(d.state),
+
+  // v3.0.2: in-app updater. Calls tauri-plugin-updater via the global
+  // window.__TAURI__.updater bridge (withGlobalTauri: true).
+  'check-updates': async () => {
+    const u = window.__TAURI__?.updater;
+    if (!u || typeof u.check !== 'function') {
+      toast('Update check is not available in this build.', 'error');
+      return;
+    }
+    S.updateChecking = true; S.updateStatus = 'Checking GitHub for a newer version…'; render();
+    try {
+      const update = await u.check();
+      if (!update) {
+        S.updateChecking = false; S.updateReady = false;
+        S.updateStatus = `You’re on the latest version (v${S.meta?.version || 'current'}).`;
+        toast('You’re on the latest version.');
+      } else {
+        S.updateChecking = false; S.updateReady = true;
+        S.updateHandle = update; S.updateVersion = update.version;
+        S.updateStatus = `v${update.version} is available. Click Install to download and relaunch.`;
+        toast(`Mac Cleaner v${update.version} is available.`);
+      }
+    } catch (e) {
+      S.updateChecking = false;
+      S.updateStatus = `Couldn’t check: ${e?.message || e}. Try again in a minute.`;
+      toast(`Update check failed: ${e?.message || e}`, 'error');
+    }
+    render();
+  },
+
+  'install-update': async () => {
+    const update = S.updateHandle;
+    if (!update) { toast('Check for updates first.', 'error'); return; }
+    S.updateStatus = 'Downloading the new version…'; render();
+    try {
+      let total = 0; let seen = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') { total = event.data?.contentLength || 0; }
+        else if (event.event === 'Progress') {
+          seen += event.data?.chunkLength || 0;
+          const pct = total > 0 ? Math.round((seen / total) * 100) : null;
+          S.updateStatus = pct != null ? `Downloading… ${pct}%` : 'Downloading…';
+          render();
+        } else if (event.event === 'Finished') {
+          S.updateStatus = 'Installing and relaunching…'; render();
+        }
+      });
+      // tauri-plugin-updater schedules the installer; relaunch to apply.
+      const proc = window.__TAURI__?.process;
+      if (proc?.relaunch) { await proc.relaunch(); }
+    } catch (e) {
+      S.updateStatus = `Install failed: ${e?.message || e}`;
+      toast(`Couldn’t install the update: ${e?.message || e}`, 'error');
+      render();
+    }
+  },
 };
 
 document.addEventListener('click', (ev) => {
