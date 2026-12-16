@@ -3,6 +3,11 @@
 Newest first. The section for a version becomes its GitHub release body
 and the "What's new" text in the in-app updater (scripts/release-notes.mjs).
 
+## 3.1.1
+
+- In-app updates now work when Mac Cleaner was opened straight from a download or the disk image. macOS runs such apps from a temporary read-only copy, so the update couldn't be installed ("Read-only file system"). Mac Cleaner now spots this and offers **Move to Applications and reopen** in Settings → Updates.
+- The website's download button now switches to a new version as soon as its release is published.
+
 ## 3.1.0
 
 **Storage intelligence**

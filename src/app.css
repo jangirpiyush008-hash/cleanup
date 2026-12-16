@@ -510,3 +510,4 @@ body[data-route='onboarding'] .view { max-width: 980px; min-height: 100vh; align
 .update-center .setting { padding-left: 0; padding-right: 0; }
 .update-notes__body { white-space: pre-wrap; font: inherit; font-size: var(--text-sm); margin: var(--space-2) 0 0; max-height: 220px; overflow: auto; }
 .setting--sub { padding-left: calc(var(--space-5) * 2); }
+.update-move { margin-top: var(--space-2); }

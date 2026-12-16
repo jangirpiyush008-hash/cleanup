@@ -819,6 +819,46 @@ pub async fn app_meta() -> HashMap<String, String> {
     m
 }
 
+// ─── v3.1.1: install location (updates fail from a read-only copy) ─
+
+#[tauri::command]
+pub async fn install_location() -> crate::install_location::InstallLocation {
+    crate::install_location::current(&platform::home())
+}
+
+/// Copy the app into Applications and reopen it from there, then quit this
+/// (read-only) copy. Only from the main window, only on a click.
+#[tauri::command]
+pub async fn move_to_applications(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Only the main window can do this.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = platform::home();
+        let dest = tokio::task::spawn_blocking(move || crate::install_location::move_to_applications(&home))
+            .await
+            .map_err(|e| e.to_string())??;
+        std::process::Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg(&dest)
+            .spawn()
+            .map_err(|e| format!("Copied to {}, but couldn't reopen it: {}. Open it from there.", dest.display(), e))?;
+        let out = dest.to_string_lossy().into_owned();
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            handle.exit(0);
+        });
+        Ok(out)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("Only needed on macOS.".into())
+    }
+}
+
 // ─── v3.1: Storage intelligence, pause/resume, drill-down ─────────
 
 fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {

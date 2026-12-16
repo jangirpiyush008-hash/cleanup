@@ -238,18 +238,24 @@ function updateCenter(S) {
   const busy = U.phase === 'checking' || U.phase === 'downloading' || U.phase === 'installing';
   let button;
   if (U.phase === 'installed') button = html`<button class="btn btn--primary btn--sm" data-action="restart-app">${raw(icon('refresh', 'icon icon--sm'))} Restart to complete</button>`;
+  else if (U.phase === 'available' && U.compatible !== false && S.installLoc?.needs_move) button = html`<button class="btn btn--secondary btn--sm" disabled>Install v${U.version}</button>`;
   else if (U.phase === 'available' && U.compatible !== false) button = html`<button class="btn btn--primary btn--sm" data-action="install-update">${raw(icon('download', 'icon icon--sm'))} Download and install v${U.version}</button>`;
   else button = html`<button class="btn btn--secondary btn--sm" data-action="check-updates" ${busy ? raw('disabled') : ''}>${U.phase === 'checking' ? 'Checking…' : 'Check now'}</button>`;
   return html`
     <section class="card card--pad update-center" aria-labelledby="upd-title">
       <div class="card-head"><h3 id="upd-title">Updates</h3><span class="subtle">Channel: Stable</span></div>
       <dl class="kv">
-        <dt>Installed</dt><dd class="num">v${m.version || '—'} · ${m.arch || ''}${m.os_version ? ` · ${m.os_name || 'macOS'} ${m.os_version}` : ''}</dd>
+        <dt>Installed</dt><dd class="num">v${m.version || '—'} · ${m.arch || ''}${m.os_version ? ` · macOS ${m.os_version}` : ''}</dd>
         <dt>Latest</dt><dd class="num">${U.version ? `v${U.version}` : U.phase === 'current' ? `v${m.version} (up to date)` : '—'}${U.date ? ` · released ${fmt.dateTime(Date.parse(U.date))}` : ''}</dd>
         ${U.minOs ? html`<dt>Requires</dt><dd>macOS ${U.minOs} or later${U.compatible === false ? html` — <b>this Mac runs ${m.os_version}; the update can't be installed here</b>` : ''}</dd>` : ''}
         ${U.size ? html`<dt>Download</dt><dd class="num">${fmt.bytes(U.size)}</dd>` : ''}
         <dt>Last check</dt><dd>${U.checkedAt ? fmt.ago(U.checkedAt) : 'never'}</dd>
       </dl>
+      ${S.installLoc?.needs_move ? html`<div class="note note--warn">${raw(icon('alert', 'icon icon--sm'))}<div>
+        <b>Updates can’t install from here.</b> ${S.installLoc.on_volume ? 'Mac Cleaner is running from the disk image.' : 'macOS is running Mac Cleaner from a temporary, read-only copy because it was opened straight from a download.'}
+        Move it to ${S.installLoc.destination ? html`<span class="mono">${S.installLoc.destination.replace(/\/[^/]+$/, '')}</span>` : 'Applications'} — the same as dragging it there in Finder. Your settings and history are kept.
+        <div class="update-move"><button class="btn btn--primary btn--sm" data-action="move-to-apps" ${U.moving ? raw('disabled') : ''}>${raw(icon('download', 'icon icon--sm'))} ${U.moving ? 'Moving…' : 'Move to Applications and reopen'}</button></div>
+      </div></div>` : ''}
       ${U.notes ? html`<details class="update-notes"><summary>What's new in v${U.version}</summary><pre class="update-notes__body">${U.notes}</pre></details>` : ''}
       ${U.phase === 'downloading' || U.phase === 'installing' ? html`<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${pct != null ? raw(`aria-valuenow="${pct}"`) : ''}><span class="meter__fill ${pct == null ? 'meter__fill--indeterminate' : ''}" data-css="width:${pct ?? 30}%"></span></div>` : ''}
       <div class="setting">

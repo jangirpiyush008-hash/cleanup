@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod discovery;
+pub mod install_location;
 pub mod models;
 pub mod platform;
 pub mod progress;
@@ -69,6 +70,8 @@ pub fn run() {
             commands::list_folder,
             commands::companion_show,
             commands::companion_hide,
+            commands::install_location,
+            commands::move_to_applications,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

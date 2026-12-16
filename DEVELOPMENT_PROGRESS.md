@@ -172,6 +172,13 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 18b (2026-12-16) — v3.1.1: updates from a read-only copy, website cache fix ✅
+
+- **Found on the user's Mac:** 3.0.2 found v3.1.0 and downloaded and verified it, then failed with `Read-only file system (os error 30)` under `/private/var/folders/…/AppTranslocation/…`. An unsigned app opened from a download runs from macOS's read-only translocation mount, so the updater can't swap the bundle. No 3.0.2 copy can update from there; users must move it once by hand.
+- **Fix (3.1.1):** `install_location.rs` detects translocated or `/Volumes/…` launches (`install_location` command). Settings → Updates explains the problem and offers **Move to Applications and reopen** (`move_to_applications`, main window only): `ditto --noqtn` into /Applications (or ~/Applications if /Applications isn't writable), any old copy at the destination goes to the Trash, then reopen and quit. Install is blocked until then, and an os error 30 during install now shows that guidance instead of the raw error. 3 new tests; macOS path type-checked for both Apple targets.
+- **Website stuck on 3.0.2:** the Railway build on the release push ran before the DMG existed and cached the fallback download; the empty redeploy commit couldn't bust it (`release-tag-key` unchanged). The redeploy job now writes `RELEASE_TAG`, `MAC_URL` and a per-run `release-tag-key` into the Dockerfile. This push also bumps the key so the 3.1.0 DMG is fetched now.
+- Tests (Linux): lib 136 → **139**; `cargo check` ok; settings update card rendered headless with the warning, 0 errors.
+
 ### Session 18 (2026-12-16) — v3.1.0: universal storage intelligence, Cleanup Center, desktop MacBot, updater fix ✅ (real-Mac testing pending)
 
 Branch: `claude/v3.1-universal-discovery` (not merged: a version bump on `main` triggers a release). Full details: `IMPLEMENTATION_REPORT_V3_1.md`.

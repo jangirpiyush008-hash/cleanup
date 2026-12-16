@@ -183,9 +183,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: main }
-      - name: Trigger a website rebuild
+      # v3.1.1: an empty commit doesn't change the Dockerfile, so Docker
+      # reuses the download layer cached by the build that ran on the
+      # release push itself — before the DMG existed — and the site keeps
+      # serving the fallback (this happened with 3.1.0). Stamp the new
+      # version and a unique cache key into the Dockerfile instead.
+      - name: Point the website at this DMG and rebuild it
         run: |
+          VERSION="${{ needs.check.outputs.version }}"
+          FILE="${{ needs.check.outputs.file }}"
+          sed -i -E \
+            -e "s#^ARG RELEASE_TAG=.*#ARG RELEASE_TAG=v${VERSION}#" \
+            -e "s#^ARG MAC_URL=.*#ARG MAC_URL=https://github.com/${{ github.repository }}/releases/download/v${VERSION}/${FILE}#" \
+            -e "s#release-tag-key: [^\"]*#release-tag-key: v${VERSION}-run${{ github.run_id }}#" \
+            Dockerfile
+          git diff --stat
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --allow-empty -m "Website: serve Mac Cleaner ${{ needs.check.outputs.version }} DMG"
+          git commit -am "Website: serve Mac Cleaner ${VERSION} DMG" || git commit --allow-empty -m "Website: serve Mac Cleaner ${VERSION} DMG"
           git push origin HEAD:main

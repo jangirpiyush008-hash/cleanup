@@ -62,6 +62,7 @@ const S = {
   ccTab: 'safe',
   recheck: {},           // path -> { ok, text } from a targeted re-check
   cleanLive: null,       // per-item cleanup progress from mc:cleanup-item
+  installLoc: null,      // { needs_move, translocated, on_volume, destination }
   upd: { phase: 'idle', status: '', version: null, date: null, notes: '', minOs: null, compatible: null, size: null, total: 0, seen: 0, verified: false, checkedAt: Number(pref(KEY.updateChecked, 0)) || null },
   appSel: null,
   storageRoot: null,
@@ -570,6 +571,18 @@ const ACTIONS = {
   'toggle-autoupdate': (d, el) => { S.ui.autoUpdate = el.checked; setPref(KEY.autoUpdate, el.checked ? '1' : '0'); render(); },
   'check-updates': () => checkUpdates(false),
   'install-update': () => installUpdate(),
+  'move-to-apps': async () => {
+    S.upd.status = 'Copying Mac Cleaner to Applications…'; S.upd.moving = true; render();
+    try {
+      const dest = await api.moveToApplications();
+      S.upd.status = `Copied to ${dest}. Reopening from there…`;
+    } catch (e) {
+      S.upd.moving = false;
+      S.upd.status = `Couldn’t move it: ${e?.message || e}. Quit Mac Cleaner, drag it into Applications in Finder, and open it from there.`;
+      toast(S.upd.status, 'error');
+    }
+    render();
+  },
   'restart-app': async () => {
     const proc = window.__TAURI__?.process;
     try {
@@ -778,6 +791,7 @@ async function installUpdate() {
   const U = S.upd;
   if (!updHandle) { toast('Check for updates first.', 'error'); return; }
   if (U.compatible === false) { toast(`This update needs macOS ${U.minOs} or later.`, 'error'); return; }
+  if (S.installLoc?.needs_move) { toast('Move Mac Cleaner to Applications first — updates can’t install where it runs now.', 'error'); return; }
   Object.assign(U, { phase: 'downloading', total: 0, seen: 0, status: 'Downloading…' }); render();
   let lastPaint = 0;
   try {
@@ -796,6 +810,13 @@ async function installUpdate() {
     toast('Update installed. Restart to complete.', 'success');
   } catch (e) {
     const msg = e?.message || String(e);
+    if (/read-only file system|os error 30/i.test(msg)) {
+      S.installLoc = { ...(S.installLoc || {}), needs_move: true };
+      Object.assign(U, { phase: 'available', status: 'The update downloaded and verified, but macOS is running Mac Cleaner from a read-only copy, so it can’t be replaced. Move it to Applications, then install again.' });
+      toast(U.status, 'error');
+      render();
+      return;
+    }
     Object.assign(U, { phase: 'error', status: /signature/i.test(msg) ? `The download did not pass signature verification and was not installed (${msg}).` : `Install failed: ${msg}. Nothing was changed; try again later.` });
     toast(U.status, 'error');
   }
@@ -846,6 +867,7 @@ window.addEventListener('unhandledrejection', (e) => {
   render();
   if (S.route === 'dashboard') robot.react('greeting');
   verifyPostUpdate();
+  api.installLocation().then((l) => { S.installLoc = l; if (l?.needs_move && S.route === 'settings') render(); }).catch(() => {});
   if (S.ui.companion) companionSync();
   if (S.ui.autoUpdate && (!S.upd.checkedAt || Date.now() - S.upd.checkedAt > 24 * 3600 * 1000)) setTimeout(() => checkUpdates(true), 4000);
 })();

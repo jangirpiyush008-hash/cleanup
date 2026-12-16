@@ -71,6 +71,9 @@ export const api = {
   listFolder: (path) => invoke('list_folder', { path }),
   companionShow: (alwaysOnTop, allSpaces) => invoke('companion_show', { alwaysOnTop, allSpaces }),
   companionHide: () => invoke('companion_hide'),
+  // v3.1.1: updates can't install into macOS's read-only App Translocation copy
+  installLocation: () => invoke('install_location'),
+  moveToApplications: () => invoke('move_to_applications'),
 };
 
 /** Broadcast to every window (the MacBot companion listens). */
