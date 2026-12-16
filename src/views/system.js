@@ -6,6 +6,7 @@ import * as activity from '../lib/activity.js';
 import { EXPRESSIONS } from '../brand/robot/robot.js';
 import { pageHead, loadState } from './shell.js';
 import { permBadge, activityList, modeLabel, categoryBars } from './home.js';
+import { locationCoverage } from './intel.js';
 
 // ─── Permissions ──────────────────────────────────────────────────
 export function permissions(S) {
@@ -45,7 +46,7 @@ export function coverage(S) {
     const last = S.lastScan;
     return html`${head}
       ${last ? html`<div class="note">${raw(icon('info', 'icon icon--sm'))}<div>Detailed coverage is kept only for the scan in memory. Last scan (${fmt.ago(last.at)}): ${last.coverage.inspected.toLocaleString()} paths read, ${last.coverage.skippedPermission.toLocaleString()} blocked by permissions.</div></div>` : ''}
-      <div class="card empty"><div class="empty__title">No scan in memory</div><button class="btn btn--primary" data-action="go" data-route="scan">Run a scan</button></div>`;
+      ${S.data.intel?.status === 'ready' ? locationCoverage(S) : html`<div class="card empty"><div class="empty__title">No scan in memory</div><button class="btn btn--primary" data-action="go" data-route="scan">Run a scan</button></div>`}`;
   }
   const c = r.coverage;
   const total = c.paths_inspected + c.paths_skipped_permission + c.paths_skipped_other;
@@ -80,7 +81,8 @@ export function coverage(S) {
       <section class="card">
         <div class="card-head card-head--pad"><h3>Locations not read</h3><span class="subtle">${r.errors.length}</span></div>
         <div class="list">${r.errors.slice(0, 300).map((e) => html`<div class="row skipped__row"><span class="mono">${fmt.shortPath(e.path, S.meta?.home, 70)}</span><span class="subtle">${e.scanner} — ${e.reason}</span></div>`)}</div>
-      </section>` : ''}`;
+      </section>` : ''}
+    ${locationCoverage(S)}`;
 }
 
 // ─── History ──────────────────────────────────────────────────────
@@ -126,6 +128,19 @@ export function settings(S) {
         <input type="checkbox" class="switch" data-action="toggle-sound" aria-label="Sounds" ${S.ui.sound ? raw('checked') : ''}>
       </div>
       <div class="setting">
+        <div><div class="setting__title">MacBot on the desktop</div><div class="subtle">A small transparent MacBot window that floats over your desktop and reacts to real scan and cleanup events. It does not record the screen and needs no extra permissions. Its lasers are only an animation — every move to the Trash is done by the cleanup engine after you confirm.</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-companion" aria-label="MacBot on the desktop" ${S.ui.companion ? raw('checked') : ''}>
+      </div>
+      ${S.ui.companion ? html`
+      <div class="setting setting--sub">
+        <div><div class="setting__title">Keep MacBot above other windows</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-companion-top" aria-label="Keep MacBot above other windows" ${S.ui.companionTop ? raw('checked') : ''}>
+      </div>
+      <div class="setting setting--sub">
+        <div><div class="setting__title">Show MacBot on every desktop (Space)</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-companion-spaces" aria-label="Show MacBot on every desktop" ${S.ui.companionSpaces ? raw('checked') : ''}>
+      </div>` : ''}
+      <div class="setting">
         <div><div class="setting__title">Default large-file size</div><div class="subtle">Used by Smart Scan and Large files.</div></div>
         <div class="seg" role="group" aria-label="Default large-file size">
           ${(S.presets || []).map((p) => html`<button class="seg__btn" aria-pressed="${(S.scanOpts.threshold || 500 * 1024 ** 2) === p.bytes}" data-action="set-threshold" data-bytes="${p.bytes}">${p.label}</button>`)}
@@ -155,18 +170,9 @@ export function settings(S) {
         <li>${raw(icon('trash', 'icon icon--sm'))} Cleanup only moves to the Trash, after you confirm.</li>
         <li>${raw(icon('lock', 'icon icon--sm'))} No administrator password, ever.</li>
       </ul>
-      <div class="setting" style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px;">
-        <div>
-          <div class="setting__title">Check for updates</div>
-          <div class="subtle" data-update-status>${S.updateStatus || 'Downloads and verifies a signed update from GitHub, then relaunches.'}</div>
-        </div>
-        <button class="btn ${S.updateReady ? 'btn--primary' : 'btn--secondary'} btn--sm"
-                data-action="${S.updateReady ? 'install-update' : 'check-updates'}"
-                ${S.updateChecking ? 'disabled' : ''}>
-          ${S.updateChecking ? 'Checking…' : (S.updateReady ? `Install v${S.updateVersion}` : 'Check now')}
-        </button>
-      </div>
-    </section>`;
+    </section>
+    ${updateCenter(S)}
+`;
 }
 
 // ─── MacBot profile ───────────────────────────────────────────────
@@ -220,6 +226,40 @@ function expressions() {
       <div class="card-head"><h3>${raw(icon('robot'))} Expressions</h3><span class="subtle">Tap to preview</span></div>
       <div class="faces">
         ${EXPRESSIONS.map((e) => html`<button class="face-chip" data-action="robot-preview" data-state="${FACE_STATE[e]}"><img src="./brand/robot/faces/face-${e}.png" alt="" width="72" height="48" loading="lazy"><span>${e[0].toUpperCase() + e.slice(1)}</span></button>`)}
+      </div>
+    </section>`;
+}
+
+// ─── Update center (v3.1) ─────────────────────────────────────────
+function updateCenter(S) {
+  const U = S.upd;
+  const m = S.meta || {};
+  const pct = U.total ? Math.min(100, Math.round((U.seen / U.total) * 100)) : null;
+  const busy = U.phase === 'checking' || U.phase === 'downloading' || U.phase === 'installing';
+  let button;
+  if (U.phase === 'installed') button = html`<button class="btn btn--primary btn--sm" data-action="restart-app">${raw(icon('refresh', 'icon icon--sm'))} Restart to complete</button>`;
+  else if (U.phase === 'available' && U.compatible !== false) button = html`<button class="btn btn--primary btn--sm" data-action="install-update">${raw(icon('download', 'icon icon--sm'))} Download and install v${U.version}</button>`;
+  else button = html`<button class="btn btn--secondary btn--sm" data-action="check-updates" ${busy ? raw('disabled') : ''}>${U.phase === 'checking' ? 'Checking…' : 'Check now'}</button>`;
+  return html`
+    <section class="card card--pad update-center" aria-labelledby="upd-title">
+      <div class="card-head"><h3 id="upd-title">Updates</h3><span class="subtle">Channel: Stable</span></div>
+      <dl class="kv">
+        <dt>Installed</dt><dd class="num">v${m.version || '—'} · ${m.arch || ''}${m.os_version ? ` · ${m.os_name || 'macOS'} ${m.os_version}` : ''}</dd>
+        <dt>Latest</dt><dd class="num">${U.version ? `v${U.version}` : U.phase === 'current' ? `v${m.version} (up to date)` : '—'}${U.date ? ` · released ${fmt.dateTime(Date.parse(U.date))}` : ''}</dd>
+        ${U.minOs ? html`<dt>Requires</dt><dd>macOS ${U.minOs} or later${U.compatible === false ? html` — <b>this Mac runs ${m.os_version}; the update can't be installed here</b>` : ''}</dd>` : ''}
+        ${U.size ? html`<dt>Download</dt><dd class="num">${fmt.bytes(U.size)}</dd>` : ''}
+        <dt>Last check</dt><dd>${U.checkedAt ? fmt.ago(U.checkedAt) : 'never'}</dd>
+      </dl>
+      ${U.notes ? html`<details class="update-notes"><summary>What's new in v${U.version}</summary><pre class="update-notes__body">${U.notes}</pre></details>` : ''}
+      ${U.phase === 'downloading' || U.phase === 'installing' ? html`<div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${pct != null ? raw(`aria-valuenow="${pct}"`) : ''}><span class="meter__fill ${pct == null ? 'meter__fill--indeterminate' : ''}" data-css="width:${pct ?? 30}%"></span></div>` : ''}
+      <div class="setting">
+        <div><div class="subtle" aria-live="polite">${U.status || 'Updates are signed. Mac Cleaner checks the signature before installing and refuses anything that does not verify.'}</div>
+          ${U.verified ? html`<div class="subtle">${raw(icon('shieldCheck', 'icon icon--sm'))} Signature verified.</div>` : ''}</div>
+        ${button}
+      </div>
+      <div class="setting">
+        <div><div class="setting__title">Check automatically</div><div class="subtle">At most once a day, when Mac Cleaner opens. Only the update manifest is fetched; nothing about your Mac is sent.</div></div>
+        <input type="checkbox" class="switch" data-action="toggle-autoupdate" aria-label="Check for updates automatically" ${S.ui.autoUpdate ? raw('checked') : ''}>
       </div>
     </section>`;
 }

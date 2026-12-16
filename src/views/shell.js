@@ -6,6 +6,14 @@ export const NAV = [
   { group: 'Overview', items: [
     { route: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
     { route: 'scan', label: 'Smart Scan', icon: 'scan', match: ['scan', 'results', 'review', 'cleaning', 'done'] },
+    { route: 'cleanup-center', label: 'Cleanup Center', icon: 'sparkle' },
+  ] },
+  { group: 'Intelligence', items: [
+    { route: 'intel', label: 'Storage intelligence', icon: 'layers', match: ['intel', 'intel-cat', 'folder'] },
+    { route: 'system-data', label: 'System Data', icon: 'settings' },
+    { route: 'hidden', label: 'Hidden files', icon: 'eye' },
+    { route: 'app-storage', label: 'App storage', icon: 'apps' },
+    { route: 'drives', label: 'Drives', icon: 'drive' },
   ] },
   { group: 'Storage', items: [
     { route: 'storage', label: 'Storage map', icon: 'treemap' },

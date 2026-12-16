@@ -2,13 +2,14 @@
 // the platform-specific `main.rs` calls.
 
 pub mod commands;
+pub mod discovery;
 pub mod models;
 pub mod platform;
 pub mod progress;
 pub mod safety;
 pub mod scanners;
 
-use commands::SessionState;
+use commands::{DiscoveryState, SessionState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,6 +22,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(SessionState::default())
+        .manage(DiscoveryState::default())
         .setup(|app| {
             // Phase 12: MacBot progress lives in the app's own data folder
             // (e.g. ~/Library/Application Support/dev.stackpicks.maccleanup).
@@ -58,6 +60,15 @@ pub fn run() {
             commands::progress_reset,
             commands::activity_list,
             commands::activity_clear,
+            // v3.1
+            commands::storage_intelligence,
+            commands::pause_task,
+            commands::resume_task,
+            commands::task_paused,
+            commands::volumes_report,
+            commands::list_folder,
+            commands::companion_show,
+            commands::companion_hide,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

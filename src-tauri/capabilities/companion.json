@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion",
+  "description": "v3.1: the MacBot desktop companion window. It only draws MacBot: it may listen to app events and move or drag itself. No file access, no dialogs, no updater, no opener.",
+  "windows": ["companion"],
+  "permissions": [
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-set-position",
+    "core:window:allow-start-dragging"
+  ]
+}

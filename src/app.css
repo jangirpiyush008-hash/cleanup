@@ -460,3 +460,53 @@ body[data-route='onboarding'] .view { max-width: 980px; min-height: 100vh; align
   .nav-item__live { animation: none; }
 }
 .grow { flex: 1; min-width: 0; }
+
+/* ─── v3.1: storage intelligence ─────────────────────────────────── */
+.mode-grid--4 { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.item--map, .list .row.item.item--map { grid-template-columns: 22px minmax(0, 1fr) auto 76px 28px; }
+.item--map.is-hidden .item__name { color: var(--text-2); }
+.key--unclassified, .stack__seg--unclassified { background: var(--accent); }
+.legend-row .badge { margin-right: 4px; }
+.treemap--cats { aspect-ratio: 1000 / 420; }
+.tm--cat::before { background: color-mix(in oklch, oklch(0.68 0.12 var(--hue)) calc(30% + var(--share) * 60%), var(--surface-2)); }
+.cat-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(60px, 160px) 76px 16px; align-items: center; gap: var(--space-3); width: 100%; border: 0; border-top: 1px solid var(--divider); background: transparent; text-align: left; cursor: pointer; color: inherit; }
+.cat-row:hover { background: var(--surface-2); }
+.cat-row__swatch { width: 12px; height: 12px; border-radius: 4px; background: oklch(0.68 0.12 var(--hue)); }
+.notes { margin: 0 0 var(--space-3); padding-left: 1.2em; display: grid; gap: 4px; font-size: var(--text-sm); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.toggle-label { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
+.disc-live { display: grid; gap: var(--space-4); }
+.disc-live__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-3); }
+.disc-live__grid > div { display: grid; gap: 2px; }
+.disc-live__grid .subtle { font-size: var(--text-xs); }
+.disc-live__now { display: grid; gap: 4px; }
+.disc-live__dir { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.live__disc { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--divider); }
+.vol-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
+.vol { display: grid; gap: var(--space-3); }
+.vol__head { display: flex; gap: var(--space-3); align-items: center; }
+.vol__head h3 { margin: 0; }
+.vol__actions { display: flex; gap: var(--space-2); }
+.meter__fill--indeterminate { animation: meter-indet 1.2s ease-in-out infinite alternate; }
+@keyframes meter-indet { from { margin-left: 0; } to { margin-left: 70%; } }
+@media (prefers-reduced-motion: reduce) { .meter__fill--indeterminate { animation: none; } }
+.app-fp { display: block; padding: 0; }
+.app-fp__sum { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 76px; gap: var(--space-3); align-items: center; padding: 10px var(--space-4); cursor: pointer; list-style: none; }
+.app-fp__sum::-webkit-details-marker { display: none; }
+.app-fp__split { font-size: var(--text-xs); }
+.app-fp[open] { background: var(--surface-2); }
+.bucket-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-3); }
+.bucket { display: grid; gap: 6px; justify-items: start; text-align: left; }
+.bucket b { font-size: var(--text-xl, 1.4rem); }
+.cc-item { display: block; padding: 0; }
+.cc-item.is-selected { background: var(--accent-softer); }
+.cc-item__sum { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 76px; gap: var(--space-3); align-items: center; padding: 10px var(--space-4); cursor: pointer; list-style: none; }
+.cc-item__sum::-webkit-details-marker { display: none; }
+.cc-why, .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px var(--space-4); margin: 0; padding: 0 var(--space-4) var(--space-4) calc(22px + var(--space-4) + var(--space-3)); font-size: var(--text-sm); }
+.kv { padding: 0; }
+.cc-why dt, .kv dt { color: var(--text-3); }
+.cc-why dd, .kv dd { margin: 0; overflow-wrap: anywhere; }
+.update-center { display: grid; gap: var(--space-3); }
+.update-center .setting { padding-left: 0; padding-right: 0; }
+.update-notes__body { white-space: pre-wrap; font: inherit; font-size: var(--text-sm); margin: var(--space-2) 0 0; max-height: 220px; overflow: auto; }
+.setting--sub { padding-left: calc(var(--space-5) * 2); }

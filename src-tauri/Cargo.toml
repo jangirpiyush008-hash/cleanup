@@ -1,6 +1,6 @@
 [package]
 name = "maccleanup"
-version = "3.0.2"
+version = "3.1.0"
 description = "Safe local disk cleanup for Mac and Windows"
 authors = ["StackPicks"]
 edition = "2021"
@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri            = { version = "2", features = [] }
+tauri            = { version = "2", features = ["macos-private-api"] } # v3.1: transparent MacBot companion window
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde            = { version = "1", features = ["derive"] }

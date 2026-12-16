@@ -62,4 +62,20 @@ export const api = {
   nearDuplicates: (threshold, root) => invoke('near_duplicate_report', { threshold, root: root || null }),
   storage: (root, maxDepth, topChildren) => invoke('storage_explorer', { root, maxDepth, topChildren }),
   largeFilePresets: () => invoke('large_file_presets'),
+  // v3.1: universal discovery engine, drill-down, volumes, companion window
+  storageIntelligence: (req) => invoke('storage_intelligence', { req }),
+  pauseTask: (task) => invoke('pause_task', { task }),
+  resumeTask: (task) => invoke('resume_task', { task }),
+  taskPaused: (task) => invoke('task_paused', { task }),
+  volumes: () => invoke('volumes_report'),
+  listFolder: (path) => invoke('list_folder', { path }),
+  companionShow: (alwaysOnTop, allSpaces) => invoke('companion_show', { alwaysOnTop, allSpaces }),
+  companionHide: () => invoke('companion_hide'),
 };
+
+/** Broadcast to every window (the MacBot companion listens). */
+export async function emit(event, payload) {
+  const t = window.__TAURI__;
+  if (!t?.event?.emit) return;
+  try { await t.event.emit(event, payload); } catch { /* companion is optional */ }
+}

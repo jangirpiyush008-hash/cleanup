@@ -132,6 +132,7 @@ pub async fn scan(
     app: tauri::AppHandle,
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
+    dstate: tauri::State<'_, DiscoveryState>,
     req: Option<ScanRequest>,
 ) -> Result<ScanReport, String> {
     let req = req.unwrap_or_default();
@@ -182,12 +183,53 @@ pub async fn scan(
     )
     .with_large_file_threshold(large_threshold);
     let mode = req.mode;
+
+    // v3.1: a Full System scan also runs the universal discovery engine
+    // (every readable folder, hidden ones included) next to the cleanup
+    // scanners. It shares the scan's cancel flag and can be paused.
+    let discovery = if mode == ScanMode::FullSystem {
+        let pause = dstate.begin_pause("scan");
+        let live = Arc::new(crate::discovery::walker::Live::default());
+        let ctl = crate::discovery::walker::Control { cancel: cancel.clone(), pause: pause.clone(), throttle: None };
+        let dreq = DiscoveryRequest {
+            scope: DiscoveryScope::FullSystem,
+            root: None,
+            performance: req.performance.unwrap_or_default(),
+            include_external: req.include_external.unwrap_or(false),
+        };
+        let emitter = spawn_discovery_emitter(app.clone(), "scan", live.clone(), pause, dreq.scope, dreq.performance);
+        Some((ctl, live, dreq, emitter))
+    } else {
+        None
+    };
+    let disc_parts = discovery.as_ref().map(|(ctl, live, dreq, _)| (ctl.clone(), live.clone(), dreq.clone()));
+
     // The context (and with it the last progress sender) is dropped when
     // the blocking work ends, so the event forwarder drains and exits.
-    let report = tokio::task::spawn_blocking(move || scan_blocking(&ctx, mode, started))
-        .await
-        .map_err(|e| format!("scan task failed: {}", e))?;
+    let (report, index) = tokio::task::spawn_blocking(move || {
+        match disc_parts {
+            None => (scan_blocking(&ctx, mode, started), None),
+            Some((ctl, live, dreq)) => {
+                let home = platform::home();
+                let (mut report, out) = rayon::join(
+                    || scan_blocking(&ctx, mode, started),
+                    || crate::discovery::run(&dreq, None, &ctl, &live, &home),
+                );
+                report.intelligence = Some(Box::new(out.report));
+                (report, Some(out.index))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("scan task failed: {}", e))?;
     let _ = event_task.await;
+    if let Some((_, _, _, emitter)) = discovery {
+        emitter.finish().await;
+        dstate.end_pause("scan");
+    }
+    if let Some(ix) = index {
+        dstate.set_index(ix);
+    }
 
     // Cache for cleanup lookup.
     if let Ok(mut guard) = state.last_report.lock() {
@@ -263,6 +305,7 @@ pub fn scan_blocking(ctx: &ScanContext, mode: ScanMode, started: chrono::DateTim
         volume_total: vol.total,
         volume_free: vol.free,
         volume_used: vol.used,
+        intelligence: None,
     }
 }
 
@@ -332,10 +375,14 @@ pub fn resolve_cleanup_items(
 #[tauri::command]
 pub async fn cleanup(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
     req: CleanupRequest,
 ) -> Result<CleanupSummary, String> {
+    // v3.1: only the main window may clean (the MacBot companion window
+    // is decoration and never asks for deletions).
+    require_main_window(&window)?;
     // 1. Resolve item IDs back to the full ScanItems from the cached report.
     let items: Vec<ScanItem> = {
         let guard = state
@@ -345,8 +392,28 @@ pub async fn cleanup(
         resolve_cleanup_items(guard.as_ref(), &req)?
     };
 
+    // v3.1: same per-item engine call as `move_batch_to_trash`, one item at
+    // a time, so MacBot can react to each real outcome as it happens.
+    let _ = app.emit("mc:cleanup-started", serde_json::json!({ "count": items.len() }));
+    let app_items = app.clone();
     let results = tokio::task::spawn_blocking(move || {
-        DeletionEngine::move_batch_to_trash(items, DeleteOptions::default())
+        let opts = DeleteOptions::default();
+        items
+            .into_iter()
+            .map(|i| {
+                let r = DeletionEngine::move_one(i, &opts);
+                let _ = app_items.emit("mc:cleanup-item", serde_json::json!({
+                    "id": r.item.id,
+                    "outcome": match r.outcome {
+                        DeletionOutcome::MovedToTrash => "moved-to-trash",
+                        DeletionOutcome::Skipped { .. } => "skipped",
+                        DeletionOutcome::Failed { .. } => "failed",
+                    },
+                    "bytes": r.bytes_reclaimed,
+                }));
+                r
+            })
+            .collect::<Vec<_>>()
     })
     .await
     .map_err(|e| format!("cleanup task failed: {}", e))?;
@@ -360,6 +427,8 @@ pub async fn cleanup(
         .sum();
 
     let vol = platform::home_volume_stats();
+    let moved_n = results.iter().filter(|r| matches!(r.outcome, DeletionOutcome::MovedToTrash)).count();
+    let _ = app.emit("mc:cleanup-finished", serde_json::json!({ "moved": moved_n, "total": results.len() }));
     let summary = CleanupSummary {
         results,
         total_reclaimed,
@@ -400,10 +469,12 @@ fn emit_award(app: &tauri::AppHandle, r: crate::progress::AwardResult) {
 #[tauri::command]
 pub async fn cleanup_preflight(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
     req: CleanupRequest,
 ) -> Result<Vec<PreflightVerdict>, String> {
+    require_main_window(&window)?;
     let items: Vec<ScanItem> = {
         let guard = state
             .last_report
@@ -736,7 +807,253 @@ pub async fn app_meta() -> HashMap<String, String> {
         "scanner_count".into(),
         crate::scanners::all_scanners().len().to_string(),
     );
+    // v3.1: for the update center's compatibility check and the About box.
+    if let Some(v) = sysinfo::System::os_version() {
+        m.insert("os_version".into(), v);
+    }
+    if let Some(v) = sysinfo::System::long_os_version() {
+        m.insert("os_name".into(), v);
+    }
+    m.insert("cpu_count".into(), crate::discovery::available_threads().to_string());
+    m.insert("min_macos".into(), "12.0".into());
     m
+}
+
+// ─── v3.1: Storage intelligence, pause/resume, drill-down ─────────
+
+fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Cleanup can only be started from the main Mac Cleaner window.".into())
+    }
+}
+
+/// Pause flags (by task) and the last scan's folder sizes for drill-down.
+#[derive(Default)]
+pub struct DiscoveryState {
+    pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    index: Mutex<crate::discovery::DirIndex>,
+    apps: Mutex<Option<Arc<crate::discovery::attribution::AppIndex>>>,
+}
+
+impl DiscoveryState {
+    pub fn begin_pause(&self, task: &str) -> Arc<AtomicBool> {
+        let f = Arc::new(AtomicBool::new(false));
+        if let Ok(mut m) = self.pauses.lock() {
+            m.insert(task.to_string(), f.clone());
+        }
+        f
+    }
+    pub fn end_pause(&self, task: &str) {
+        if let Ok(mut m) = self.pauses.lock() {
+            m.remove(task);
+        }
+    }
+    pub fn set_pause(&self, task: &str, paused: bool) -> bool {
+        match self.pauses.lock().ok().and_then(|m| m.get(task).cloned()) {
+            Some(f) => {
+                f.store(paused, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+    pub fn is_paused(&self, task: &str) -> bool {
+        self.pauses.lock().ok().and_then(|m| m.get(task).map(|f| f.load(Ordering::Relaxed))).unwrap_or(false)
+    }
+    pub fn set_index(&self, ix: crate::discovery::DirIndex) {
+        if let Ok(mut g) = self.index.lock() {
+            *g = ix;
+        }
+    }
+}
+
+/// Emits `mc:discovery-progress` a few times a second and notable
+/// `mc:discovery-event`s (rate-limited), from the walker's live counters.
+pub struct EmitterHandle {
+    done: Arc<AtomicBool>,
+    join: tokio::task::JoinHandle<()>,
+}
+
+impl EmitterHandle {
+    pub async fn finish(self) {
+        self.done.store(true, Ordering::Relaxed);
+        let _ = self.join.await;
+    }
+}
+
+pub fn spawn_discovery_emitter(
+    app: tauri::AppHandle,
+    task: &'static str,
+    live: Arc<crate::discovery::walker::Live>,
+    pause: Arc<AtomicBool>,
+    scope: DiscoveryScope,
+    performance: PerformanceMode,
+) -> EmitterHandle {
+    let done = Arc::new(AtomicBool::new(false));
+    let d = done.clone();
+    let join = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let home = platform::home();
+        let vols = crate::discovery::volumes::list_volumes();
+        let target = crate::discovery::target_bytes(scope, &vols, &home);
+        let on_battery = crate::discovery::volumes::on_battery();
+        let threads = crate::discovery::threads_for(performance, on_battery) as u32;
+        let mut tick: u64 = 0;
+        loop {
+            let finished = d.load(Ordering::Relaxed);
+            let p = crate::discovery::progress_snapshot(task, &live, started, target, pause.load(Ordering::Relaxed), threads, on_battery, finished);
+            let _ = app.emit("mc:discovery-progress", &p);
+            // At most one notable event per kind every ~1.2 s.
+            if tick % 4 == 0 || finished {
+                let mut seen = std::collections::HashSet::new();
+                for e in live.drain_events() {
+                    if seen.insert(e.kind.clone()) {
+                        let _ = app.emit("mc:discovery-event", &e);
+                    }
+                }
+            }
+            if finished {
+                break;
+            }
+            tick += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    });
+    EmitterHandle { done, join }
+}
+
+/// The storage map: every readable folder of the chosen scope, measured,
+/// classified and attributed. Stoppable (`cancel_task("intelligence")`),
+/// pausable (`pause_task` / `resume_task`). A stopped run returns its
+/// partial report marked `cancelled` and never "complete".
+#[tauri::command]
+pub async fn storage_intelligence(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SessionState>,
+    dstate: tauri::State<'_, DiscoveryState>,
+    req: DiscoveryRequest,
+) -> Result<StorageIntelligenceReport, String> {
+    let root = match (req.scope, req.root.as_deref()) {
+        (DiscoveryScope::Custom, None) => return Err("Choose a folder or drive to map.".into()),
+        (DiscoveryScope::Custom, Some(p)) => Some(crate::scanners::storage_explorer::validate_scan_root(ScanMode::CustomFolder, p)?),
+        _ => None,
+    };
+    let cancel = state.tasks.begin("intelligence");
+    let pause = dstate.begin_pause("intelligence");
+    let live = Arc::new(crate::discovery::walker::Live::default());
+    let ctl = crate::discovery::walker::Control { cancel: cancel.clone(), pause: pause.clone(), throttle: None };
+    let emitter = spawn_discovery_emitter(app.clone(), "intelligence", live.clone(), pause, req.scope, req.performance);
+    let live2 = live.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let home = platform::home();
+        crate::discovery::run(&req, root, &ctl, &live2, &home)
+    })
+    .await
+    .map_err(|e| format!("storage scan failed: {}", e));
+    emitter.finish().await;
+    state.tasks.finish("intelligence", &cancel);
+    dstate.end_pause("intelligence");
+    let out = out?;
+    dstate.set_index(out.index.clone());
+    Ok(out.report)
+}
+
+/// Pause / resume a running storage walk ("intelligence" or "scan").
+#[tauri::command]
+pub async fn pause_task(dstate: tauri::State<'_, DiscoveryState>, task: String) -> Result<bool, String> {
+    Ok(dstate.set_pause(&task, true))
+}
+
+#[tauri::command]
+pub async fn resume_task(dstate: tauri::State<'_, DiscoveryState>, task: String) -> Result<bool, String> {
+    Ok(dstate.set_pause(&task, false))
+}
+
+#[tauri::command]
+pub async fn task_paused(dstate: tauri::State<'_, DiscoveryState>, task: String) -> Result<bool, String> {
+    Ok(dstate.is_paused(&task))
+}
+
+/// Mounted volumes with capacity / used / available.
+#[tauri::command]
+pub async fn volumes_report() -> Vec<VolumeInfo> {
+    tokio::task::spawn_blocking(crate::discovery::volumes::list_volumes).await.unwrap_or_default()
+}
+
+/// Stat-only listing of one folder for the storage map drill-down.
+#[tauri::command]
+pub async fn list_folder(dstate: tauri::State<'_, DiscoveryState>, path: String) -> Result<FolderListing, String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() {
+        return Err("Path must be absolute.".into());
+    }
+    let canon = std::fs::canonicalize(p).map_err(|e| format!("{} can't be opened: {}", path, e))?;
+    if !canon.is_dir() {
+        return Err(format!("{} is not a folder.", canon.display()));
+    }
+    let index = dstate.index.lock().map(|g| g.clone()).unwrap_or_default();
+    let apps = {
+        let cached = dstate.apps.lock().ok().and_then(|g| g.clone());
+        match cached {
+            Some(a) => a,
+            None => {
+                let home = platform::home();
+                let a = tokio::task::spawn_blocking(move || {
+                    let roots = crate::discovery::attribution::app_roots(&home);
+                    Arc::new(crate::discovery::attribution::AppIndex::new(crate::discovery::attribution::discover_apps(&roots, &|| false)))
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                if let Ok(mut g) = dstate.apps.lock() {
+                    *g = Some(a.clone());
+                }
+                a
+            }
+        }
+    };
+    tokio::task::spawn_blocking(move || crate::discovery::list_folder(&canon, &index, &platform::home(), Some(apps)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ─── v3.1: MacBot desktop companion window ────────────────────────
+
+/// Show the optional desktop companion: a small, transparent, borderless
+/// window that only draws MacBot. It never captures the screen, reads other
+/// windows, or asks for Screen Recording / Accessibility permission.
+#[tauri::command]
+pub async fn companion_show(app: tauri::AppHandle, always_on_top: Option<bool>, all_spaces: Option<bool>) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("companion") {
+        let _ = w.set_always_on_top(always_on_top.unwrap_or(true));
+        let _ = w.set_visible_on_all_workspaces(all_spaces.unwrap_or(false));
+        return w.show().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "companion", tauri::WebviewUrl::App("companion.html".into()))
+        .title("MacBot")
+        .inner_size(190.0, 210.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(always_on_top.unwrap_or(true))
+        .visible_on_all_workspaces(all_spaces.unwrap_or(false))
+        .skip_taskbar(true)
+        .focused(false)
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't open the MacBot companion: {}", e))
+}
+
+#[tauri::command]
+pub async fn companion_hide(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("companion") {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

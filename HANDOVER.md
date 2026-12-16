@@ -5,7 +5,7 @@ You (the receiving Claude) are picking up a shipped product. Read this document 
 **Date of this revision:** 2026-12-17
 **Repo:** https://github.com/jangirpiyush008-hash/cleanup
 **Local clone (on the user's Mac):** `~/Documents/MacCleaner-work/cleanup`
-**Current published version:** **v3.0.2** (DMG live on https://cleanup-production-7d91.up.railway.app)
+**Current published version:** **v3.0.2** · **v3.1.0 built on branch `claude/v3.1-universal-discovery`, not yet released** (see `IMPLEMENTATION_REPORT_V3_1.md`) (DMG live on https://cleanup-production-7d91.up.railway.app)
 **Tests at this revision:** **121/121 passing on macOS** (all 22 macOS-only tests now exercised; HEIC/ImageIO FFI verified)
 
 ---
@@ -149,7 +149,7 @@ Dockerfile         fetches the latest DMG from GitHub Releases at build time
 ```bash
 # From repo root:
 cd src-tauri && cargo build --lib
-cd src-tauri && cargo test --lib        # must stay ≥121 on macOS
+cd src-tauri && cargo test --lib        # must stay ≥121 on macOS (≥156 from v3.1)
 cd src-tauri && cargo run --example probe_<name>   # live probes per phase
 cd src-tauri && cargo test --release    # full matrix including e2e
 
@@ -233,6 +233,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 ---
 
 ## 8. If the user asks for v3.1
+
+> **Update (Session 18):** v3.1.0 is implemented on branch `claude/v3.1-universal-discovery`: discovery engine, storage intelligence screens, 4-bucket Cleanup Center, desktop MacBot, and an updater fix (releases now ship the `.app.tar.gz` the updater can install). Linux: 136 lib + 5 e2e. **Before merging:** run the real-Mac checklist in `IMPLEMENTATION_REPORT_V3_1.md` §4. Merging to `main` publishes 3.1.0 to every user. The text below is the original plan, kept for history.
 
 **Read `AUDIT_V3_1.md` first.** It has the scanner coverage matrix and a prioritised backlog. Headline: v3.0 is a classification engine; v3.1 wants a *discovery* engine (unknown apps, unattributed data bucket, true FullSystem mode different from Deep, file-level WhatsApp explorer, treemap, 4-bucket cleanup center, per-app vendor scanners for Spotify/Steam/Adobe/Claude Desktop/Office).
 

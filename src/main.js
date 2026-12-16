@@ -4,7 +4,7 @@
 // per screen, one delegated action dispatcher. Every number shown comes
 // from the Rust core over Tauri IPC (lib/ipc.js); nothing is simulated.
 
-import { api, listen, pickFolder, reveal, hasTauri } from './lib/ipc.js';
+import { api, listen, emit, pickFolder, reveal, hasTauri } from './lib/ipc.js';
 import { html, raw } from './lib/html.js';
 import * as fmt from './lib/fmt.js';
 import * as activity from './lib/activity.js';
@@ -14,11 +14,13 @@ import * as home from './views/home.js';
 import * as scanV from './views/scan.js';
 import * as data from './views/data.js';
 import * as sys from './views/system.js';
+import * as intelV from './views/intel.js';
 import { createRobotHost } from './lib/robot-host.js';
 import * as sfx from './lib/sfx.js';
 
 // ─── State ────────────────────────────────────────────────────────
-const KEY = { onboarded: 'mc.onboarding.seen', theme: 'mc.theme', sound: 'mc.sound', motion: 'mc.robotMotion', roam: 'mc.robotRoam', threshold: 'mc.largeThreshold' };
+const KEY = { onboarded: 'mc.onboarding.seen', theme: 'mc.theme', sound: 'mc.sound', motion: 'mc.robotMotion', roam: 'mc.robotRoam', threshold: 'mc.largeThreshold',
+  companion: 'mc.companion', companionTop: 'mc.companion.top', companionSpaces: 'mc.companion.spaces', autoUpdate: 'mc.update.auto', updateChecked: 'mc.update.lastCheck', updatePending: 'mc.update.pending', perf: 'mc.performance' };
 const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
@@ -29,7 +31,7 @@ const S = {
   volume: null,
   permissions: null,
   presets: [],
-  scanOpts: { mode: 'deep', root: null, threshold: Number(pref(KEY.threshold, 0)) || null },
+  scanOpts: { mode: 'deep', root: null, threshold: Number(pref(KEY.threshold, 0)) || null, performance: pref(KEY.perf, 'balanced'), includeExternal: false },
   scanning: false,
   live: null,
   report: null,
@@ -45,18 +47,27 @@ const S = {
   lastScan: null,
   progress: null,    // MacBot level/XP/achievements from the SQLite store
   data: {},          // per-screen backend reports: { status, data, error }
-  ui: { theme: pref(KEY.theme, 'system'), sound: pref(KEY.sound, '0') === '1', motion: pref(KEY.motion, 'full'), roam: pref(KEY.roam, '1') !== '0' },
+  ui: { theme: pref(KEY.theme, 'system'), sound: pref(KEY.sound, '0') === '1', motion: pref(KEY.motion, 'full'), roam: pref(KEY.roam, '1') !== '0',
+    companion: pref(KEY.companion, '0') === '1', companionTop: pref(KEY.companionTop, '1') !== '0', companionSpaces: pref(KEY.companionSpaces, '0') === '1',
+    autoUpdate: pref(KEY.autoUpdate, '1') !== '0' },
+  // v3.1: storage intelligence (discovery engine)
+  intelOpts: { scope: 'deep', root: null, performance: pref(KEY.perf, 'balanced'), include_external: false },
+  intelLive: null,       // last mc:discovery-progress payload
+  intelPaused: false,
+  intelEvents: [],       // last mc:discovery-event payloads (live log)
+  intelCat: null,
+  folderOpts: { sort: 'size', type: 'all', hidden: true },
+  hiddenFilter: 'all',
+  appTab: 'apps',
+  ccTab: 'safe',
+  recheck: {},           // path -> { ok, text } from a targeted re-check
+  cleanLive: null,       // per-item cleanup progress from mc:cleanup-item
+  upd: { phase: 'idle', status: '', version: null, date: null, notes: '', minOs: null, compatible: null, size: null, total: 0, seen: 0, verified: false, checkedAt: Number(pref(KEY.updateChecked, 0)) || null },
   appSel: null,
   storageRoot: null,
   dupTab: 'exact',
   dupRoot: null, // Phase 13: null = personal folders
   mediaRoot: null,
-  // v3.0.2: in-app updater
-  updateChecking: false,
-  updateReady: false,
-  updateVersion: null,
-  updateStatus: '',
-  updateHandle: null,  // tauri-plugin-updater Update object once check() resolves
 };
 window.__mc = S; // handy in devtools; holds nothing that isn't already on screen
 
@@ -88,6 +99,14 @@ const VIEWS = {
   history: sys.history,
   settings: sys.settings,
   robot: sys.robotProfile,
+  intel: intelV.intel,
+  'intel-cat': intelV.intelCategory,
+  folder: intelV.folder,
+  'system-data': intelV.systemData,
+  hidden: intelV.hidden,
+  'app-storage': intelV.appStorage,
+  drives: intelV.drives,
+  'cleanup-center': intelV.cleanupCenter,
 };
 
 // Phase 14: the app's CSP allows no inline style attributes. Views write
@@ -148,6 +167,7 @@ const LOADERS = {
   browsers: ['browsers', () => api.browsers()],
   media: ['media', () => api.media(S.mediaRoot)],
   permissions: ['permissions', () => api.permissions()],
+  drives: ['volumes', () => api.volumes()],
 };
 function onEnter(route) {
   if (!S.scanning) {
@@ -167,7 +187,7 @@ function onEnter(route) {
 // companion mode); when the real result lands it settles back down.
 // Phase 13: every report runs as a named backend task, so the loading card
 // can stop it (cancel_task) and "Try again" re-runs exactly the same call.
-const QUIET_LOADS = new Set(['permissions']);
+const QUIET_LOADS = new Set(['permissions', 'volumes']);
 const STOPPABLE = new Set(['apps', 'whatsapp', 'messaging', 'browsers', 'media', 'duplicates', 'near', 'storage']);
 const RUNS = {};
 let loadSeq = 0;
@@ -198,12 +218,19 @@ async function load(key, fn, after) {
 }
 
 function stopTask(key) {
+  if (key === 'intel') {
+    // The discovery engine stops between folders and returns a partial
+    // report flagged `cancelled`, which is kept and shown as partial.
+    if (S.data.intel?.status === 'loading') api.cancelTask('intelligence').catch(() => {});
+    return;
+  }
   const slot = S.data[key];
   if (!slot || slot.status !== 'loading' || !slot.task) return;
   S.data[key] = { status: 'stopped', key };
   if (!S.scanning) robot.setState('idle');
   render();
   const stop = slot.task === 'scan' ? api.cancelScan() : api.cancelTask(slot.task);
+  if (key === 'volumes') return;
   stop.catch(() => { /* the result is dropped either way */ });
 }
 
@@ -297,6 +324,94 @@ listen('mc:scan-progress', (p) => {
   }
   if (S.route === 'scan') render();
 });
+
+// ─── v3.1: discovery engine progress + events (real events only) ──
+let lastDiscRender = 0;
+listen('mc:discovery-progress', (p) => {
+  const mine = (p.task === 'intelligence' && S.data.intel?.status === 'loading') || (p.task === 'scan' && S.scanning);
+  if (!mine) return;
+  S.intelLive = p;
+  S.intelPaused = !!p.paused;
+  const now = performance.now();
+  const visible = (p.task === 'intelligence' && S.route === 'intel') || (p.task === 'scan' && S.route === 'scan');
+  if (visible && now - lastDiscRender > 250) { lastDiscRender = now; render(); }
+});
+
+// Each event maps to a MacBot reaction. Reactions only animate: nothing
+// here can change a file.
+const EVENT_REACTION = {
+  large_file_discovered: 'inspecting', cache_discovered: 'discovering', protected_item_discovered: 'protected',
+  permission_denied: 'thinking', folder_discovered: 'discovering', scan_completed: 'celebrating',
+};
+let lastEvReact = 0;
+listen('mc:discovery-event', (e) => {
+  S.intelEvents.push(e);
+  if (S.intelEvents.length > 40) S.intelEvents.shift();
+  const now = performance.now();
+  const r = EVENT_REACTION[e.kind];
+  if (r && now - lastEvReact > 2500) { lastEvReact = now; robot.react(r); }
+});
+
+// Cleanup: one event per item, sent only after the Trash answered.
+listen('mc:cleanup-started', (p) => {
+  S.cleanLive = { total: p.count || 0, done: 0, bytes: 0, skipped: 0, failed: 0, log: [] };
+  if (S.route === 'cleaning') render();
+});
+listen('mc:cleanup-item', (p) => {
+  const L = S.cleanLive;
+  if (!L) return;
+  L.done++;
+  if (p.outcome === 'moved-to-trash') { L.bytes += p.bytes || 0; robot.react('cleaning'); }
+  else if (p.outcome === 'skipped') L.skipped++;
+  else L.failed++;
+  const item = S.report?.items.find((i) => i.id === p.id);
+  L.log.push({ name: item?.display_name || 'item', outcome: p.outcome, bytes: p.bytes || 0 });
+  if (L.log.length > 30) L.log.shift();
+  if (S.route === 'cleaning') render();
+});
+
+async function runIntel(req) {
+  if (S.data.intel?.status === 'loading') return go('intel');
+  const r = req || {
+    scope: S.intelOpts.scope,
+    root: S.intelOpts.scope === 'custom' ? S.intelOpts.root : null,
+    performance: S.intelOpts.performance,
+    include_external: !!S.intelOpts.include_external,
+  };
+  S.intelLive = null; S.intelPaused = false; S.intelEvents = [];
+  S.data.intel = { status: 'loading', key: 'intel', task: 'intelligence' };
+  emit('mc:companion', { kind: 'busy', state: 'scanning' });
+  go('intel');
+  robot.setState('scanning');
+  try {
+    const rep = await api.storageIntelligence(r);
+    S.data.intel = { status: 'ready', key: 'intel', data: rep };
+    S.recheck = {};
+    robot.setState('happy');
+    if (!rep.cancelled) robot.react('celebrating');
+    sfx.play('complete');
+    if (S.route !== 'intel') toast(rep.cancelled ? 'Storage scan stopped — partial map kept.' : 'Storage map ready.');
+  } catch (e) {
+    S.data.intel = { status: 'error', key: 'intel', error: e?.message || String(e) };
+    robot.setState('error');
+  }
+  emit('mc:companion', { kind: 'idle' });
+  render();
+}
+
+function openFolder(path) {
+  S.data.folder = { status: 'loading' };
+  go('folder');
+  api.listFolder(path)
+    .then((l) => { S.data.folder = { status: 'ready', data: l }; if (S.route === 'folder') render(); })
+    .catch((e) => { S.data.folder = { status: 'error', error: e?.message || String(e) }; if (S.route === 'folder') render(); });
+}
+
+function companionSync() {
+  if (!hasTauri()) return;
+  if (S.ui.companion) api.companionShow(S.ui.companionTop, S.ui.companionSpaces).catch((e) => toast(`Couldn’t show MacBot on the desktop: ${e?.message || e}`, 'error'));
+  else api.companionHide().catch(() => {});
+}
 
 // ─── Actions ──────────────────────────────────────────────────────
 const ACTIONS = {
@@ -416,61 +531,53 @@ const ACTIONS = {
   'reset-onboarding': () => { setPref(KEY.onboarded, '0'); S.onboardStep = 0; go('onboarding'); },
   'robot-preview': (d) => robot.react(d.state),
 
-  // v3.0.2: in-app updater. Calls tauri-plugin-updater via the global
-  // window.__TAURI__.updater bridge (withGlobalTauri: true).
-  'check-updates': async () => {
-    const u = window.__TAURI__?.updater;
-    if (!u || typeof u.check !== 'function') {
-      toast('Update check is not available in this build.', 'error');
-      return;
-    }
-    S.updateChecking = true; S.updateStatus = 'Checking GitHub for a newer version…'; render();
+  // v3.1: storage intelligence
+  'intel-scope': (d) => { S.intelOpts.scope = d.scope; render(); },
+  'intel-perf': (d) => { S.intelOpts.performance = d.perf; S.scanOpts.performance = d.perf; setPref(KEY.perf, d.perf); render(); },
+  'intel-ext': (d, el) => { S.intelOpts.include_external = el.checked; render(); },
+  'intel-pick': async () => { const p = await pickFolder('Choose a folder or drive to map').catch(() => null); if (p) { S.intelOpts.root = Array.isArray(p) ? p[0] : p; render(); } },
+  'intel-run': () => runIntel(),
+  'intel-volume': (d) => { S.intelOpts.scope = 'custom'; S.intelOpts.root = d.path; runIntel(); },
+  'intel-cat': (d) => { S.intelCat = d.cat; go('intel-cat'); },
+  'disc-pause': async (d) => { await api.pauseTask(d.task); S.intelPaused = true; robot.setState('sleeping'); render(); },
+  'disc-resume': async (d) => { await api.resumeTask(d.task); S.intelPaused = false; robot.setState('scanning'); render(); },
+  'folder-open': (d) => openFolder(d.path),
+  'folder-up': () => { const p = S.data.folder?.data?.parent; if (p) openFolder(p); },
+  'folder-sort': (d) => { S.folderOpts.sort = d.v; render(); },
+  'folder-type': (d) => { S.folderOpts.type = d.v; render(); },
+  'folder-hidden': (d, el) => { S.folderOpts.hidden = el.checked; render(); },
+  'hidden-filter': (d) => { S.hiddenFilter = d.v; render(); },
+  'app-tab': (d) => { S.appTab = d.v; render(); },
+  'cc-tab': (d) => { S.ccTab = d.v; render(); },
+  recheck: async (d) => {
+    // Targeted re-check: one stat-only listing of that folder, right now.
+    S.recheck[d.path] = { ok: false, text: 'checking…' }; render();
     try {
-      const update = await u.check();
-      if (!update) {
-        S.updateChecking = false; S.updateReady = false;
-        S.updateStatus = `You’re on the latest version (v${S.meta?.version || 'current'}).`;
-        toast('You’re on the latest version.');
-      } else {
-        S.updateChecking = false; S.updateReady = true;
-        S.updateHandle = update; S.updateVersion = update.version;
-        S.updateStatus = `v${update.version} is available. Click Install to download and relaunch.`;
-        toast(`Mac Cleaner v${update.version} is available.`);
-      }
-    } catch (e) {
-      S.updateChecking = false;
-      S.updateStatus = `Couldn’t check: ${e?.message || e}. Try again in a minute.`;
-      toast(`Update check failed: ${e?.message || e}`, 'error');
-    }
+      const l = await api.listFolder(d.path);
+      S.recheck[d.path] = l.permission_denied
+        ? { ok: false, text: 'still blocked by macOS.' }
+        : l.content_private
+          ? { ok: true, text: 'readable now (private content is measured, never listed). Scan again to measure it.' }
+          : { ok: true, text: `readable now — ${l.entries.length.toLocaleString()} entries. Scan again to measure it.` };
+    } catch (e) { S.recheck[d.path] = { ok: false, text: e?.message || String(e) }; }
     render();
   },
-
-  'install-update': async () => {
-    const update = S.updateHandle;
-    if (!update) { toast('Check for updates first.', 'error'); return; }
-    S.updateStatus = 'Downloading the new version…'; render();
+  'set-perf': (d) => { S.scanOpts.performance = d.perf; S.intelOpts.performance = d.perf; setPref(KEY.perf, d.perf); render(); },
+  'set-external': (d, el) => { S.scanOpts.includeExternal = el.checked; render(); },
+  'toggle-companion': (d, el) => { S.ui.companion = el.checked; setPref(KEY.companion, el.checked ? '1' : '0'); companionSync(); render(); },
+  'toggle-companion-top': (d, el) => { S.ui.companionTop = el.checked; setPref(KEY.companionTop, el.checked ? '1' : '0'); companionSync(); render(); },
+  'toggle-companion-spaces': (d, el) => { S.ui.companionSpaces = el.checked; setPref(KEY.companionSpaces, el.checked ? '1' : '0'); companionSync(); render(); },
+  'toggle-autoupdate': (d, el) => { S.ui.autoUpdate = el.checked; setPref(KEY.autoUpdate, el.checked ? '1' : '0'); render(); },
+  'check-updates': () => checkUpdates(false),
+  'install-update': () => installUpdate(),
+  'restart-app': async () => {
+    const proc = window.__TAURI__?.process;
     try {
-      let total = 0; let seen = 0;
-      await update.downloadAndInstall((event) => {
-        if (event.event === 'Started') { total = event.data?.contentLength || 0; }
-        else if (event.event === 'Progress') {
-          seen += event.data?.chunkLength || 0;
-          const pct = total > 0 ? Math.round((seen / total) * 100) : null;
-          S.updateStatus = pct != null ? `Downloading… ${pct}%` : 'Downloading…';
-          render();
-        } else if (event.event === 'Finished') {
-          S.updateStatus = 'Installing and relaunching…'; render();
-        }
-      });
-      // tauri-plugin-updater schedules the installer; relaunch to apply.
-      const proc = window.__TAURI__?.process;
-      if (proc?.relaunch) { await proc.relaunch(); }
-    } catch (e) {
-      S.updateStatus = `Install failed: ${e?.message || e}`;
-      toast(`Couldn’t install the update: ${e?.message || e}`, 'error');
-      render();
-    }
+      if (proc?.relaunch) await proc.relaunch();
+      else await window.__TAURI__.core.invoke('plugin:process|restart');
+    } catch (e) { toast(`Couldn’t restart: ${e?.message || e}. Quit and reopen Mac Cleaner to finish.`, 'error'); }
   },
+
 };
 
 document.addEventListener('click', (ev) => {
@@ -493,6 +600,8 @@ async function startScan() {
   const opts = S.scanOpts;
   S.scanning = true;
   S.live = { mode: opts.mode, current: null, running: [], found: 0, done: [], cancelling: false, lastElapsed: 0, sessionId: null };
+  S.intelLive = null; S.intelPaused = false;
+  emit('mc:companion', { kind: 'busy', state: 'scanning' });
   S.selection.clear();
   S.expanded.clear();
   S.showAllProtected = false;
@@ -500,8 +609,16 @@ async function startScan() {
   robot.setState('scanning');
   sfx.play('start');
   try {
-    const report = await api.scan({ mode: opts.mode, root: opts.root || null, large_file_threshold: opts.threshold || null });
+    const report = await api.scan({
+      mode: opts.mode, root: opts.root || null, large_file_threshold: opts.threshold || null,
+      performance: opts.mode === 'full-system' ? (opts.performance || 'balanced') : null,
+      include_external: opts.mode === 'full-system' ? !!opts.includeExternal : null,
+    });
     S.report = report;
+    // A Full system scan also carries a storage map: it feeds every
+    // intelligence screen, the Cleanup Center and coverage.
+    if (report.intelligence) { S.data.intel = { status: 'ready', key: 'intel', data: report.intelligence }; S.recheck = {}; }
+    emit('mc:companion', { kind: 'idle' });
     S.volume = { total: report.volume_total, free: report.volume_free, used: report.volume_used };
     await refreshActivity();
     // Expand the two biggest selectable groups so results aren't a wall of folders.
@@ -516,6 +633,7 @@ async function startScan() {
     else { toast(`Scan finished: ${fmt.count(report.items.length, 'item')} found.`); render(); }
   } catch (e) {
     S.scanning = false;
+    emit('mc:companion', { kind: 'idle' });
     robot.setState('error');
     sfx.play('error');
     toast(`Scan failed: ${e?.message || e}`, 'error');
@@ -556,10 +674,17 @@ async function runCleanup() {
   const req = { session_id: S.report.session_id, item_ids: [...S.selection] };
   S.modal = null;
   S.cleaningCount = req.item_ids.length;
+  S.cleanLive = { total: req.item_ids.length, done: 0, bytes: 0, skipped: 0, failed: 0, log: [] };
   go('cleaning');
   robot.setState('cleaning');
+  emit('mc:companion', { kind: 'busy', state: 'cleaning' });
   try {
     const summary = await api.cleanup(req);
+    // Give the desktop MacBot's laser animations (one per confirmed move,
+    // reacting to mc:cleanup-item) a moment to finish before the result
+    // screen. Purely cosmetic: the work is already done.
+    if (S.ui.companion && S.ui.motion !== 'reduced') await new Promise((r) => setTimeout(r, Math.min(2500, 350 * summary.results.length)));
+    emit('mc:companion', { kind: 'idle' });
     // Only now — after the backend has answered — show the outcome.
     S.cleanup = summary;
     S.volume = { ...(S.volume || {}), free: summary.volume_free_after, used: summary.volume_used_after };
@@ -573,6 +698,7 @@ async function runCleanup() {
     if (moved.size) { robot.setState('happy'); robot.react('celebrating'); sfx.play('done'); }
     else { robot.setState(summary.results.some((r) => r.outcome.outcome === 'failed') ? 'error' : 'idle'); robot.react('protected'); }
   } catch (e) {
+    emit('mc:companion', { kind: 'idle' });
     robot.setState('error');
     sfx.play('error');
     toast(`Cleanup didn’t run: ${e?.message || e}`, 'error');
@@ -606,6 +732,82 @@ async function runLargeScan() {
     robot.setState('error');
   }
   render();
+}
+
+// ─── Updates (v3.1) ───────────────────────────────────────────────
+// tauri-plugin-updater fetches latest.json from GitHub, and verifies the
+// download against the public key built into the app before installing.
+const cmpVer = (a, b) => {
+  const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0), pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d; }
+  return 0;
+};
+async function checkUpdates(silent) {
+  const u = window.__TAURI__?.updater;
+  const U = S.upd;
+  if (!u || typeof u.check !== 'function') { if (!silent) toast('Update check is not available in this build.', 'error'); return; }
+  Object.assign(U, { phase: 'checking', status: 'Checking for a newer version…' }); if (!silent) render();
+  try {
+    const update = await u.check();
+    U.checkedAt = Date.now(); setPref(KEY.updateChecked, String(U.checkedAt));
+    if (!update) {
+      Object.assign(U, { phase: 'current', version: null, status: `You’re on the latest version (v${S.meta?.version || 'current'}).` });
+      if (!silent) toast('You’re on the latest version.');
+    } else {
+      const raw = update.rawJson || {};
+      const minOs = raw.minimum_macos || null;
+      const osv = S.meta?.os_version;
+      const compatible = minOs && osv ? cmpVer(osv, minOs) >= 0 : null;
+      const key = `darwin-${S.meta?.arch === 'x86_64' ? 'x86_64' : 'aarch64'}`;
+      updHandle = update;
+      Object.assign(U, {
+        phase: 'available', version: update.version, date: update.date || raw.pub_date || null, notes: update.body || raw.notes || '',
+        minOs, compatible, size: raw.sizes?.[key] || null, verified: false,
+        status: compatible === false ? `v${update.version} needs macOS ${minOs} or later.` : `v${update.version} is available.`,
+      });
+      toast(`Mac Cleaner v${update.version} is available — see Settings.`);
+    }
+  } catch (e) {
+    Object.assign(U, { phase: 'error', status: `Couldn’t check: ${e?.message || e}. Try again later.` });
+    if (!silent) toast(`Update check failed: ${e?.message || e}`, 'error');
+  }
+  render();
+}
+let updHandle = null;
+async function installUpdate() {
+  const U = S.upd;
+  if (!updHandle) { toast('Check for updates first.', 'error'); return; }
+  if (U.compatible === false) { toast(`This update needs macOS ${U.minOs} or later.`, 'error'); return; }
+  Object.assign(U, { phase: 'downloading', total: 0, seen: 0, status: 'Downloading…' }); render();
+  let lastPaint = 0;
+  try {
+    await updHandle.downloadAndInstall((ev) => {
+      if (ev.event === 'Started') U.total = ev.data?.contentLength || 0;
+      else if (ev.event === 'Progress') {
+        U.seen += ev.data?.chunkLength || 0;
+        U.status = U.total ? `Downloading… ${fmt.bytes(U.seen)} of ${fmt.bytes(U.total)}` : `Downloading… ${fmt.bytes(U.seen)}`;
+        const now = performance.now(); if (now - lastPaint > 200) { lastPaint = now; render(); }
+      } else if (ev.event === 'Finished') { Object.assign(U, { phase: 'installing', status: 'Verifying the signature and installing…' }); render(); }
+    });
+    // downloadAndInstall only resolves after the signature verified and the
+    // new app bundle replaced the old one.
+    setPref(KEY.updatePending, U.version);
+    Object.assign(U, { phase: 'installed', verified: true, status: `v${U.version} is installed. Restart Mac Cleaner to start using it.` });
+    toast('Update installed. Restart to complete.', 'success');
+  } catch (e) {
+    const msg = e?.message || String(e);
+    Object.assign(U, { phase: 'error', status: /signature/i.test(msg) ? `The download did not pass signature verification and was not installed (${msg}).` : `Install failed: ${msg}. Nothing was changed; try again later.` });
+    toast(U.status, 'error');
+  }
+  render();
+}
+function verifyPostUpdate() {
+  // After "Restart to complete": confirm the running version is the one we installed.
+  const pending = pref(KEY.updatePending, '');
+  if (!pending || !S.meta?.version) return;
+  setPref(KEY.updatePending, '');
+  if (cmpVer(S.meta.version, pending) >= 0) toast(`Updated to Mac Cleaner v${S.meta.version}.`, 'success');
+  else toast(`The update to v${pending} didn’t take effect — you’re still on v${S.meta.version}. Try installing it again from Settings.`, 'error');
 }
 
 // ─── Theme ────────────────────────────────────────────────────────
@@ -643,4 +845,7 @@ window.addEventListener('unhandledrejection', (e) => {
   await refreshActivity();
   render();
   if (S.route === 'dashboard') robot.react('greeting');
+  verifyPostUpdate();
+  if (S.ui.companion) companionSync();
+  if (S.ui.autoUpdate && (!S.upd.checkedAt || Date.now() - S.upd.checkedAt > 24 * 3600 * 1000)) setTimeout(() => checkUpdates(true), 4000);
 })();

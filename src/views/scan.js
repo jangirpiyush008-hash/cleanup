@@ -7,11 +7,12 @@ import { icon } from '../brand/icons.js';
 import * as fmt from '../lib/fmt.js';
 import { pageHead } from './shell.js';
 import { modeLabel } from './home.js';
+import { liveDiscovery } from './intel.js';
 
 const MODES = [
   { id: 'quick', icon: 'bolt', title: 'Quick', detail: 'Browser caches, npm, temp files and logs. Seconds.' },
   { id: 'deep', icon: 'scan', title: 'Deep', detail: 'Every built-in scanner: app, developer, Xcode, Docker, large files.', recommended: true },
-  { id: 'full-system', icon: 'layers', title: 'Full system', detail: 'Deep, plus large files anywhere in your home folder.' },
+  { id: 'full-system', icon: 'layers', title: 'Full system', detail: 'Deep, plus app leftovers, and a full storage map of every folder macOS lets Mac Cleaner read — hidden ones included. Takes longest.' },
   { id: 'custom-folder', icon: 'folder', title: 'A folder', detail: 'Find large files inside a folder you choose.', needsRoot: true },
   { id: 'external-drive', icon: 'drive', title: 'External drive', detail: 'Find large files on a connected drive.', needsRoot: true },
 ];
@@ -55,6 +56,18 @@ export function scanSetup(S) {
           </div>
         </div>` : ''}
 
+      ${sel.id === 'full-system' ? html`
+        <div class="card card--pad threshold">
+          <div><div class="field__label">Speed</div><div class="field__hint">Low resource is gentle on older Macs and batteries. On battery, Balanced uses fewer threads automatically.</div></div>
+          <div class="seg" role="group" aria-label="Speed">
+            ${[['low-resource', 'Low resource'], ['balanced', 'Balanced'], ['thorough', 'Thorough']].map(([v, l]) => html`<button class="seg__btn" aria-pressed="${(S.scanOpts.performance || 'balanced') === v}" data-action="set-perf" data-perf="${v}">${l}</button>`)}
+          </div>
+        </div>
+        <div class="card card--pad threshold">
+          <div><div class="field__label">Include other volumes</div><div class="field__hint">Also map connected drives and disk images. Network shares are never walked.</div></div>
+          <input type="checkbox" class="switch" data-action="set-external" aria-label="Include other volumes" ${S.scanOpts.includeExternal ? raw('checked') : ''}>
+        </div>` : ''}
+
       <div class="scan-go">
         <button class="btn btn--primary btn--lg" data-action="start-scan" ${needsRoot ? raw('disabled') : ''}>
           ${raw(icon('scan', 'icon icon--sm'))} Start ${modeLabel(sel.id).toLowerCase()}
@@ -83,6 +96,7 @@ export function scanning(S) {
           <div><span class="subtle">Scanners finished</span><b class="num">${L.done.length}</b></div>
           <div><span class="subtle">Elapsed</span><b class="num">${fmt.duration(elapsed)}</b></div>
         </div>
+        ${L.mode === 'full-system' ? html`<div class="live__disc"><div class="eyebrow">Storage map</div>${liveDiscovery(S.intelLive, { task: 'scan', paused: S.intelPaused })}</div>` : ''}
         <div class="live__actions">
           <button class="btn btn--secondary" data-action="cancel-scan" ${L.cancelling ? raw('disabled') : ''}>${raw(icon('stop', 'icon icon--sm'))} ${L.cancelling ? 'Stopping…' : 'Stop scan'}</button>
           <span class="subtle">Stopping keeps whatever was found so far.</span>
@@ -324,8 +338,11 @@ export function cleaning(S) {
     <section class="live card">
       <div class="live__robot" data-robot-slot data-robot-roam data-robot-state="cleaning"></div>
       <div class="live__body">
-        <div class="live__now"><span class="eyebrow">Working</span><div class="live__scanner">${fmt.count(S.cleaningCount, 'item')} queued</div><div class="activity" aria-hidden="true"></div></div>
-        <p class="subtle">Results appear when the Trash confirms each move.</p>
+        <div class="live__now"><span class="eyebrow">Working</span><div class="live__scanner">${S.cleanLive ? `${S.cleanLive.done} of ${S.cleaningCount}` : fmt.count(S.cleaningCount, 'item')} ${S.cleanLive ? 'processed' : 'queued'}</div><div class="activity" aria-hidden="true"></div></div>
+        ${S.cleanLive ? html`<div class="meter"><span class="meter__fill" data-css="width:${fmt.pct(S.cleanLive.done, S.cleaningCount || 1).toFixed(1)}%"></span></div>
+        <div class="subtle">${fmt.bytes(S.cleanLive.bytes)} moved to the Trash so far${S.cleanLive.skipped ? ` · ${S.cleanLive.skipped} skipped` : ''}${S.cleanLive.failed ? ` · ${S.cleanLive.failed} failed` : ''}</div>` : ''}
+        <p class="subtle">Each line below appears only after the Trash confirms the move.</p>
+        ${S.cleanLive?.log?.length ? html`<div class="list scan-log">${[...S.cleanLive.log].reverse().slice(0, 8).map((e) => html`<div class="row scan-log__row">${raw(icon(e.outcome === 'moved-to-trash' ? 'check' : 'info', 'icon icon--sm'))}<span>${e.name}</span><span class="subtle num">${e.outcome === 'moved-to-trash' ? fmt.bytes(e.bytes) : e.outcome}</span></div>`)}</div>` : ''}
       </div>
     </section>`;
 }

@@ -172,6 +172,29 @@ Below is the honest scope per phase. Each phase is intended to be **one dedicate
 
 ## Session log
 
+### Session 18 (2026-12-16) — v3.1.0: universal storage intelligence, Cleanup Center, desktop MacBot, updater fix ✅ (real-Mac testing pending)
+
+Branch: `claude/v3.1-universal-discovery` (not merged: a version bump on `main` triggers a release). Full details: `IMPLEMENTATION_REPORT_V3_1.md`.
+
+**Shipped ✅**
+- Discovery engine (`src-tauri/src/discovery/`): parallel stat-only walker with hidden files, allocated bytes, hard-link dedup, symlink/cycle safety, volume boundaries, per-location coverage statuses with reasons (permissions / SIP / TCC + FDA hint), pause/resume/cancel, entry budget; classifier into 25 categories × 4 safety classes; dynamic app discovery from bundles with confidence-rated attribution (shared vendor data and unattributed buckets); System Data explorer; volumes.
+- New commands: `storage_intelligence`, `pause_task`, `resume_task`, `task_paused`, `volumes_report`, `list_folder`, `companion_show`, `companion_hide`. Events: `mc:discovery-progress`, `mc:discovery-event`, `mc:cleanup-started|item|finished`.
+- Full System Smart Scan ≠ Deep: runs the storage map alongside the scanners and adds `AppRemnantsScanner` (Review only).
+- `cleanup` / `cleanup_preflight` now refuse any window but `main`.
+- UI: Storage intelligence (overview, category treemap, category + folder drill-down), System Data, Hidden files, App storage, Drives, Cleanup Center (4 buckets), per-location coverage with re-check, speed modes, live discovery panel, per-item cleanup progress, update center, desktop MacBot (`companion.html`).
+- **Updater fix:** 3.0.2's `latest.json` pointed at the DMG, which `tauri-plugin-updater` can't install on macOS. Now `.app.tar.gz` + signature, with arch / min-macOS / bundle-version / minisign checks in CI and release notes from `RELEASE_NOTES.md`.
+- Versions → 3.1.0 (Cargo, tauri.conf, package*.json, Dockerfile; fallback DMG → 3.0.2).
+- Docs: `COMPATIBILITY.md`, `PRIVACY.md`, `RELEASE_NOTES.md`, `IMPLEMENTATION_REPORT_V3_1.md`.
+
+**Tests**
+- Linux: `cargo test --lib` 101 → **136** (0 failed); e2e **5/5**; `cargo check` ok; `node --check` on all JS ok.
+- macOS-only code type-checked for both Apple targets in an isolated crate (full cross-compile needs the Apple SDK).
+- UI: all new screens rendered in headless Chromium from a real engine report via a stubbed bridge — 0 errors.
+
+**Deferred / pending 🟡**
+- Everything on real hardware: `cargo test --lib` on macOS (expect 156), Full scan with/without FDA on Apple silicon + Intel, companion window, updater 3.0.2 → 3.1.0 end-to-end.
+- Multi-monitor roaming for the companion; `scripts/release-mac.sh` still DMG-only.
+
 ### Session 17d (2026-12-15) — v3.0.0 DMG published by CI ✅
 
 - `.github/workflows/release-mac.yml` is live. On each push to main it checks whether release `v<version>` has `MacCleanup-<version>-universal.dmg`. If not, it:

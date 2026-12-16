@@ -3,7 +3,12 @@
 A cross-platform (macOS + Windows) safe disk cleaner. Scans read-only,
 classifies findings as **Safe / Review / Protected**, and only ever moves
 items to Trash / Recycle Bin after explicit confirmation. Fully local —
-no network calls.
+no network calls except the optional update check.
+
+**v3.1** adds a storage-intelligence engine (every readable folder mapped,
+hidden ones included, with honest coverage), a four-bucket Cleanup Center
+and an optional desktop MacBot. See `RELEASE_NOTES.md`,
+`COMPATIBILITY.md`, `PRIVACY.md` and `IMPLEMENTATION_REPORT_V3_1.md`.
 
 Built with **Tauri 2 + Rust** for the safety-critical core; the UI is
 plain HTML/CSS/JS. Ships as a real native app (`~10 MB`) on both platforms

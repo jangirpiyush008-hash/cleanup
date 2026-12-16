@@ -35,6 +35,7 @@ pub mod editor_cache;
 pub mod large_files;
 pub mod uv_cache;
 pub mod whatsapp_protected;
+pub mod app_remnants;
 
 pub struct ScanOutcome {
     pub items: Vec<ScanItem>,
@@ -70,6 +71,8 @@ pub fn all_scanners() -> Vec<Box<dyn Scanner>> {
         Box::new(large_files::LargeFilesScanner),
         Box::new(uv_cache::UvCacheScanner),
         Box::new(whatsapp_protected::WhatsAppProtectedScanner),
+        // v3.1: Full System only — makes Full System genuinely deeper than Deep.
+        Box::new(app_remnants::AppRemnantsScanner),
     ]
 }
 
@@ -81,14 +84,20 @@ pub fn scanners_for_mode(mode: ScanMode) -> Vec<Box<dyn Scanner>> {
 mod tests {
     use super::*;
 
+    // v3.1: Deep runs every scanner except the Full-System-only ones;
+    // Full System runs all of them and is strictly more thorough than Deep
+    // (the audit found they used to be identical).
     #[test]
-    fn deep_mode_runs_every_scanner() {
-        assert_eq!(scanners_for_mode(ScanMode::Deep).len(), all_scanners().len());
+    fn deep_mode_runs_every_scanner_except_full_system_only() {
+        let deep: Vec<&'static str> = scanners_for_mode(ScanMode::Deep).iter().map(|s| s.name()).collect();
+        assert_eq!(deep.len(), all_scanners().len() - 1);
+        assert!(!deep.contains(&"Uninstalled app leftovers"));
     }
 
     #[test]
-    fn full_system_mode_runs_every_scanner() {
+    fn full_system_mode_runs_every_scanner_and_more_than_deep() {
         assert_eq!(scanners_for_mode(ScanMode::FullSystem).len(), all_scanners().len());
+        assert!(scanners_for_mode(ScanMode::FullSystem).len() > scanners_for_mode(ScanMode::Deep).len());
     }
 
     #[test]

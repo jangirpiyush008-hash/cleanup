@@ -193,6 +193,10 @@ pub struct ScanReport {
     pub volume_total: u64,
     pub volume_free: u64,
     pub volume_used: u64,
+    /// v3.1: Full System scans carry the storage map (every readable
+    /// folder, hidden ones included). Informational only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intelligence: Option<Box<StorageIntelligenceReport>>,
 }
 
 impl ScanReport {
@@ -886,4 +890,506 @@ pub struct ScanRequest {
     /// within 10 MB ..= 1 TB.
     #[serde(default)]
     pub large_file_threshold: Option<u64>,
+    /// v3.1: Full System scans — speed / resource use of the storage walk.
+    #[serde(default)]
+    pub performance: Option<PerformanceMode>,
+    /// v3.1: Full System scans — also walk other mounted local volumes.
+    #[serde(default)]
+    pub include_external: Option<bool>,
+}
+
+// ─── v3.1: Universal discovery + storage intelligence ─────────────
+//
+// The discovery engine (src/discovery) walks every location the current
+// user may read, measures logical AND allocated bytes, attributes data to
+// applications, and reports — honestly — what it could not read. Nothing
+// here is a cleanup candidate on its own: cleanup still goes only through
+// `ScanItem` + `DeletionEngine`.
+
+/// The four-bucket safety vocabulary of the storage map and Cleanup Center.
+/// `Unclassified` = ownership or safety not understood well enough to say.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum SafetyClass {
+    Safe,
+    Review,
+    Protected,
+    Unclassified,
+}
+
+impl SafetyClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            SafetyClass::Safe => "Safe",
+            SafetyClass::Review => "Review",
+            SafetyClass::Protected => "Protected",
+            SafetyClass::Unclassified => "Unclassified",
+        }
+    }
+}
+
+/// Storage-map categories. Generated from real scan results; a category
+/// with no measured bytes is never shown as if data exists.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageCategory {
+    SystemData,
+    Applications,
+    ApplicationSupport,
+    Documents,
+    Downloads,
+    Desktop,
+    Photos,
+    Videos,
+    Music,
+    Messaging,
+    Browsers,
+    DeveloperData,
+    ApplicationCaches,
+    TemporaryFiles,
+    LogsDiagnostics,
+    CloudStorage,
+    Archives,
+    DiskImagesInstallers,
+    VirtualMachines,
+    Emulators,
+    ExternalDrives,
+    HiddenFiles,
+    AppRemnants,
+    Trash,
+    Other,
+}
+
+impl StorageCategory {
+    pub const ALL: [StorageCategory; 25] = [
+        StorageCategory::SystemData,
+        StorageCategory::Applications,
+        StorageCategory::ApplicationSupport,
+        StorageCategory::Documents,
+        StorageCategory::Downloads,
+        StorageCategory::Desktop,
+        StorageCategory::Photos,
+        StorageCategory::Videos,
+        StorageCategory::Music,
+        StorageCategory::Messaging,
+        StorageCategory::Browsers,
+        StorageCategory::DeveloperData,
+        StorageCategory::ApplicationCaches,
+        StorageCategory::TemporaryFiles,
+        StorageCategory::LogsDiagnostics,
+        StorageCategory::CloudStorage,
+        StorageCategory::Archives,
+        StorageCategory::DiskImagesInstallers,
+        StorageCategory::VirtualMachines,
+        StorageCategory::Emulators,
+        StorageCategory::ExternalDrives,
+        StorageCategory::HiddenFiles,
+        StorageCategory::AppRemnants,
+        StorageCategory::Trash,
+        StorageCategory::Other,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(Self::ALL.len() - 1)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StorageCategory::SystemData => "macOS & System Data",
+            StorageCategory::Applications => "Applications",
+            StorageCategory::ApplicationSupport => "Application Support",
+            StorageCategory::Documents => "Documents",
+            StorageCategory::Downloads => "Downloads",
+            StorageCategory::Desktop => "Desktop",
+            StorageCategory::Photos => "Photos",
+            StorageCategory::Videos => "Videos",
+            StorageCategory::Music => "Music",
+            StorageCategory::Messaging => "Messaging apps",
+            StorageCategory::Browsers => "Browsers",
+            StorageCategory::DeveloperData => "Developer data",
+            StorageCategory::ApplicationCaches => "Application caches",
+            StorageCategory::TemporaryFiles => "Temporary files",
+            StorageCategory::LogsDiagnostics => "Logs & diagnostics",
+            StorageCategory::CloudStorage => "Cloud storage",
+            StorageCategory::Archives => "Archives",
+            StorageCategory::DiskImagesInstallers => "Disk images & installers",
+            StorageCategory::VirtualMachines => "Virtual machines",
+            StorageCategory::Emulators => "Emulators & simulators",
+            StorageCategory::ExternalDrives => "External drives",
+            StorageCategory::HiddenFiles => "Hidden files",
+            StorageCategory::AppRemnants => "Uninstalled app remnants",
+            StorageCategory::Trash => "Trash",
+            StorageCategory::Other => "Other & unclassified",
+        }
+    }
+}
+
+/// How thoroughly a location was inspected. Never collapsed into "0 bytes".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum InspectionStatus {
+    FullyInspected,
+    PartiallyInspected,
+    PermissionDenied,
+    Unsupported,
+    ExcludedForSafety,
+    NotMounted,
+    NotPresent,
+    ScanFailed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscoveryScope {
+    /// High-signal user locations (caches, logs, downloads, temp, trash).
+    Quick,
+    /// The user's home + applications + readable shared locations.
+    #[default]
+    Deep,
+    /// Every readable folder of the data volume (and, on request, other
+    /// mounted volumes).
+    FullSystem,
+    /// One user-chosen folder or drive.
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum PerformanceMode {
+    /// Few threads, short pauses between folders. Kind to older Macs and
+    /// batteries.
+    LowResource,
+    #[default]
+    Balanced,
+    /// All cores.
+    Thorough,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiscoveryRequest {
+    #[serde(default)]
+    pub scope: DiscoveryScope,
+    /// Required for `Custom`.
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub performance: PerformanceMode,
+    /// FullSystem only: also walk other mounted local volumes.
+    #[serde(default)]
+    pub include_external: bool,
+}
+
+/// One mounted volume.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolumeInfo {
+    pub mount_point: String,
+    pub name: String,
+    pub filesystem: String,
+    pub device: String,
+    pub total_bytes: u64,
+    /// Space available to this user (excludes purgeable space macOS may
+    /// still be able to free).
+    pub available_bytes: u64,
+    /// What this volume itself uses (APFS volumes share one container).
+    pub used_bytes: u64,
+    pub is_root: bool,
+    pub is_data_volume: bool,
+    pub is_read_only: bool,
+    pub is_local: bool,
+    pub is_network: bool,
+    /// Under /Volumes (macOS), /media, /mnt (Linux): an external drive,
+    /// disk image or second internal disk.
+    pub is_external: bool,
+    pub walked: bool,
+}
+
+/// A location the scan started from, or failed to read, with its status.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocationCoverage {
+    pub path: String,
+    pub label: String,
+    pub status: InspectionStatus,
+    pub reason: Option<String>,
+    /// Would granting Full Disk Access plausibly let Mac Cleaner read it?
+    pub fda_may_help: bool,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub dirs_denied: u64,
+}
+
+/// A measured folder (recorded down to a bounded depth, or because it is
+/// large). Sizes include everything below it that could be read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredDir {
+    pub path: String,
+    pub name: String,
+    pub depth: u32,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+    pub modified: Option<i64>,
+    pub hidden: bool,
+    pub category: StorageCategory,
+    pub safety: SafetyClass,
+    pub owner_app: Option<String>,
+    pub attribution_confidence: Option<AttributionConfidence>,
+    /// Something below could not be read; sizes are a lower bound.
+    pub incomplete: bool,
+    pub permission_denied: bool,
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredFile {
+    pub path: String,
+    pub name: String,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub modified: Option<i64>,
+    pub hidden: bool,
+    pub category: StorageCategory,
+    pub safety: SafetyClass,
+    /// iCloud / File Provider placeholder: listed but not on this disk.
+    pub cloud_only: bool,
+}
+
+/// A hidden file or folder (dot-name, Finder-hidden flag, or inside a
+/// hidden parent such as ~/Library), measured as one unit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HiddenItem {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub modified: Option<i64>,
+    pub reason_hidden: String,
+    pub category: StorageCategory,
+    pub safety: SafetyClass,
+    pub owner_app: Option<String>,
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryTotal {
+    pub category: StorageCategory,
+    pub label: String,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    /// Allocated bytes per safety class within this category.
+    pub safe_bytes: u64,
+    pub review_bytes: u64,
+    pub protected_bytes: u64,
+    pub unclassified_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum AttributionConfidence {
+    /// Folder name is the app's bundle id (or bundle-id-derived).
+    High,
+    /// Vendor folder with exactly one installed app from that vendor, or
+    /// display-name match.
+    Medium,
+    /// Looks like an app's data (reverse-DNS name) but no installed app
+    /// matches it.
+    Low,
+}
+
+/// One folder of application data attributed to an app (or not).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppDataLocation {
+    pub path: String,
+    /// "Application Support", "Caches", "Containers", …
+    pub kind: String,
+    pub allocated_bytes: u64,
+    pub logical_bytes: u64,
+    pub file_count: u64,
+    pub modified: Option<i64>,
+    pub confidence: AttributionConfidence,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppFootprint {
+    pub name: String,
+    pub bundle_id: Option<String>,
+    pub version: Option<String>,
+    pub install_path: Option<String>,
+    pub bundle_bytes: u64,
+    pub support_bytes: u64,
+    pub container_bytes: u64,
+    pub cache_bytes: u64,
+    pub log_bytes: u64,
+    pub other_bytes: u64,
+    pub total_bytes: u64,
+    pub last_modified: Option<i64>,
+    pub is_running: bool,
+    pub installed: bool,
+    pub locations: Vec<AppDataLocation>,
+}
+
+/// Data in a vendor folder shared by several installed apps — never split
+/// between them by guesswork.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedAppData {
+    pub vendor: String,
+    pub apps: Vec<String>,
+    pub locations: Vec<AppDataLocation>,
+    pub allocated_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemDataEntry {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub status: InspectionStatus,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+    pub modified: Option<i64>,
+    pub component: String,
+    pub safety: SafetyClass,
+    pub cleanup: String,
+    pub explanation: String,
+    pub fda_may_help: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiscoveryCounters {
+    pub files: u64,
+    pub dirs: u64,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub hidden_items: u64,
+    pub hidden_bytes: u64,
+    pub symlinks_not_followed: u64,
+    pub hard_links_collapsed: u64,
+    pub dirs_revisit_prevented: u64,
+    pub mount_points_skipped: u64,
+    pub dirs_denied: u64,
+    pub entries_vanished: u64,
+    pub entries_failed: u64,
+    pub cloud_only_files: u64,
+    pub excluded_for_safety: u64,
+}
+
+/// Live progress, sampled and emitted a few times a second.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DiscoveryProgress {
+    pub task: String,
+    pub phase: String,
+    pub current_dir: String,
+    pub counters: DiscoveryCounters,
+    pub apps_discovered: u64,
+    pub locations_done: u64,
+    pub locations_total: u64,
+    pub elapsed_ms: u64,
+    /// Only when meaningful (Full System / Custom with a known used size);
+    /// never invented.
+    pub eta_ms: Option<u64>,
+    pub paused: bool,
+    pub on_battery: Option<bool>,
+    pub threads: u32,
+    pub finished: bool,
+}
+
+/// One notable event for MacBot and the live log (rate-limited).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveryEvent {
+    /// module_started | folder_discovered | large_file_discovered |
+    /// cache_discovered | protected_item_discovered | permission_denied |
+    /// scan_completed
+    pub kind: String,
+    pub label: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OverviewTotals {
+    pub capacity_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    /// Allocated bytes Mac Cleaner actually measured.
+    pub measured_bytes: u64,
+    /// Used space not explained by measurement: sealed macOS volume,
+    /// snapshots, other users, unreadable places. A difference, not a
+    /// measurement.
+    pub unmeasured_bytes: u64,
+    pub safe_bytes: u64,
+    pub review_bytes: u64,
+    pub protected_bytes: u64,
+    pub unclassified_bytes: u64,
+    /// Bytes of the sealed macOS system volume (volume statistic).
+    pub macos_system_volume_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StorageIntelligenceReport {
+    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub platform: String,
+    pub arch: String,
+    pub os_version: Option<String>,
+    pub scope: DiscoveryScope,
+    pub performance: PerformanceMode,
+    pub threads: u32,
+    pub cancelled: bool,
+    /// True only when every location was fully inspected.
+    pub coverage_complete: bool,
+    pub elapsed_ms: u64,
+    pub overview: OverviewTotals,
+    pub volumes: Vec<VolumeInfo>,
+    pub counters: DiscoveryCounters,
+    pub categories: Vec<CategoryTotal>,
+    pub locations: Vec<LocationCoverage>,
+    pub denied: Vec<LocationCoverage>,
+    pub denied_truncated: bool,
+    pub largest_dirs: Vec<DiscoveredDir>,
+    pub largest_files: Vec<DiscoveredFile>,
+    pub hidden: Vec<HiddenItem>,
+    pub apps: Vec<AppFootprint>,
+    pub shared_app_data: Vec<SharedAppData>,
+    pub unattributed: Vec<AppDataLocation>,
+    pub system_data: Vec<SystemDataEntry>,
+    /// Top-level folders of every walked root, for the drill-down map.
+    pub roots: Vec<DiscoveredDir>,
+    pub notes: Vec<String>,
+}
+
+/// One entry of a folder listing for drill-down (stat only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub hidden: bool,
+    /// Files: exact. Folders: from the last storage scan if measured.
+    pub logical_bytes: Option<u64>,
+    pub allocated_bytes: Option<u64>,
+    pub file_count: Option<u64>,
+    pub modified: Option<i64>,
+    pub category: StorageCategory,
+    pub safety: SafetyClass,
+    pub owner_app: Option<String>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<FolderEntry>,
+    pub truncated: bool,
+    pub permission_denied: bool,
+    pub content_private: bool,
+    pub category: StorageCategory,
+    pub safety: SafetyClass,
+    pub explanation: String,
 }

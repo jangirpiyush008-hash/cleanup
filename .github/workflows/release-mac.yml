@@ -10,6 +10,10 @@
 #               Dockerfile). Pushes made with the workflow token do not start
 #               workflows again, so this cannot loop.
 #
+# v3.1: also publishes the signed .app.tar.gz + latest.json that the in-app
+# updater installs (see scripts/write-latest-json.mjs), after checking both
+# CPU slices, the minimum macOS version and the updater signature.
+#
 # Not notarized yet (no Apple Developer ID, Phase 15): on first launch users
 # right-click the app and choose Open.
 
@@ -86,13 +90,41 @@ jobs:
 
       - run: npm ci
 
-      - name: Build universal DMG
+      # v3.1: build the .app as well as the DMG. With createUpdaterArtifacts
+      # (tauri.conf.json) Tauri also writes "<product>.app.tar.gz" and its
+      # .sig — the ONLY format tauri-plugin-updater can install on macOS.
+      # (v3.0.2 pointed latest.json at the DMG, which the updater cannot
+      # install: in-app updates from 3.0.2 would fail at the install step.)
+      # Without the signing key the updater artifacts are switched off so
+      # the DMG still ships.
+      - name: Build universal app + DMG
         env:
           APPLE_SIGNING_IDENTITY: '-'   # ad-hoc signature
-          # TAURI_SIGNING_PRIVATE_KEY + _PASSWORD inherit from the job-level
-          # env block above. Setting them again here would also work but
-          # duplicates the secret reference.
-        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: building without updater artifacts (no in-app update for this release)."
+            npm run tauri build -- --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+
+      # Refuse to publish a build that would not run on every supported Mac.
+      - name: Validate architecture and minimum macOS
+        run: |
+          PRODUCT=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/${PRODUCT}.app"
+          BIN=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          ARCHS=$(lipo -archs "$APP/Contents/MacOS/$BIN")
+          echo "architectures: $ARCHS"
+          case " $ARCHS " in *" arm64 "*) ;; *) echo "::error::arm64 slice missing"; exit 1;; esac
+          case " $ARCHS " in *" x86_64 "*) ;; *) echo "::error::x86_64 slice missing"; exit 1;; esac
+          MIN=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+          WANT=$(node -p "require('./src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
+          echo "LSMinimumSystemVersion: $MIN (expected $WANT)"
+          [ "$MIN" = "$WANT" ] || { echo "::error::minimum macOS mismatch"; exit 1; }
+          BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          [ "$BVER" = "${{ needs.check.outputs.version }}" ] || { echo "::error::bundle version $BVER != ${{ needs.check.outputs.version }}"; exit 1; }
+          codesign --verify --deep --strict "$APP" && echo "codesign (ad-hoc) verifies"
 
       - name: Name it for the website
         run: |
@@ -101,47 +133,25 @@ jobs:
           cp "src-tauri/target/universal-apple-darwin/release/bundle/dmg/${PRODUCT}_${VERSION}_universal.dmg" "${{ needs.check.outputs.file }}"
           shasum -a 256 "${{ needs.check.outputs.file }}" | tee "${{ needs.check.outputs.file }}.sha256"
 
-      # v3.0.2: Sign the DMG with the ed25519 updater key and emit
-      # latest.json. The updater in each installed copy of Mac Cleaner
-      # polls .../releases/latest/download/latest.json, fetches the
-      # signed DMG, verifies the signature against the embedded public
-      # key, and relaunches. Without TAURI_SIGNING_PRIVATE_KEY set the
-      # step is a no-op — the release still ships, but in-app updates
-      # cannot ratchet forward from this release.
-      - name: Sign DMG and publish latest.json for in-app updater
-        # env.TAURI_SIGNING_PRIVATE_KEY inherits from the job-level env
-        # block and is now populated before this if: resolves.
+      # latest.json for the in-app updater. Every installed copy polls
+      # .../releases/latest/download/latest.json, downloads the .app.tar.gz,
+      # verifies its signature with the public key built into the app, and
+      # swaps the bundle. We verify that signature here too, with minisign,
+      # before publishing anything.
+      - name: Verify updater signature and write latest.json
         if: env.TAURI_SIGNING_PRIVATE_KEY != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ needs.check.outputs.version }}"
-          FILE="${{ needs.check.outputs.file }}"
-          npx @tauri-apps/cli signer sign --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$FILE"
-          SIG=$(cat "${FILE}.sig")
-          PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          cat > latest.json <<JSON
-          {
-            "version": "${VERSION}",
-            "notes": "Mac Cleaner ${VERSION}. In-app update.",
-            "pub_date": "${PUB_DATE}",
-            "platforms": {
-              "darwin-x86_64": {
-                "signature": "${SIG}",
-                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
-              },
-              "darwin-aarch64": {
-                "signature": "${SIG}",
-                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
-              },
-              "darwin-universal": {
-                "signature": "${SIG}",
-                "url": "https://github.com/jangirpiyush008-hash/cleanup/releases/download/v${VERSION}/${FILE}"
-              }
-            }
-          }
-          JSON
-          # Keep DMG + sha256 published first, then add sig + latest.json.
+          PRODUCT=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          SRC="src-tauri/target/universal-apple-darwin/release/bundle/macos/${PRODUCT}.app.tar.gz"
+          UPD="MacCleanup-${VERSION}-universal.app.tar.gz"
+          cp "$SRC" "$UPD"; cp "$SRC.sig" "$UPD.sig"
+          brew install minisign >/dev/null
+          node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey" | base64 --decode > updater.pub
+          base64 --decode < "$UPD.sig" > "$UPD.minisig"
+          minisign -V -p updater.pub -m "$UPD" -x "$UPD.minisig"
+          rm -f "$UPD.minisig" updater.pub
+          VERSION="$VERSION" UPD="$UPD" node scripts/write-latest-json.mjs > latest.json
           echo "=== latest.json ===" && cat latest.json
 
       - name: Publish to the GitHub release
@@ -150,15 +160,16 @@ jobs:
         run: |
           VERSION="${{ needs.check.outputs.version }}"
           FILE="${{ needs.check.outputs.file }}"
+          UPD="MacCleanup-${VERSION}-universal.app.tar.gz"
+          VERSION="$VERSION" node scripts/release-notes.mjs > notes.md
           if ! gh release view "v${VERSION}" >/dev/null 2>&1; then
             gh release create "v${VERSION}" --target "$GITHUB_SHA" \
-              --title "Mac Cleaner ${VERSION}" \
-              --notes "Mac Cleaner ${VERSION}. Universal build (Apple Silicon and Intel), macOS 12 or later. Not notarized yet: the first time, right-click the app and choose Open."
+              --title "Mac Cleaner ${VERSION}" --notes-file notes.md
           fi
           # Collect everything we produced — some may be missing if signing was skipped.
           FILES="$FILE $FILE.sha256"
-          [ -f "$FILE.sig" ]   && FILES="$FILES $FILE.sig"
-          [ -f latest.json ]   && FILES="$FILES latest.json"
+          [ -f "$UPD" ]       && FILES="$FILES $UPD $UPD.sig"
+          [ -f latest.json ]  && FILES="$FILES latest.json"
           gh release upload "v${VERSION}" $FILES --clobber
 
       - uses: actions/upload-artifact@v4
