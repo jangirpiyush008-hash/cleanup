@@ -63,6 +63,14 @@ jobs:
     # universal-binary toolchain the Tauri build needs.
     runs-on: macos-15
     timeout-minutes: 60
+    # v3.0.2 fix: job-level env so step-level `if: env.* != ''` conditions
+    # evaluate correctly. With env defined at the step level, the `if` is
+    # resolved before the env block populates, so it always reads empty
+    # and skips the step — which is why the signing step was skipped on
+    # the first 3.0.2 build.
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -81,11 +89,9 @@ jobs:
       - name: Build universal DMG
         env:
           APPLE_SIGNING_IDENTITY: '-'   # ad-hoc signature
-          # v3.0.2: Tauri reads these at build time and signs the bundle
-          # for the in-app updater. Required so subsequent `tauri signer
-          # sign` steps produce a .sig the updater will accept.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # TAURI_SIGNING_PRIVATE_KEY + _PASSWORD inherit from the job-level
+          # env block above. Setting them again here would also work but
+          # duplicates the secret reference.
         run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
 
       - name: Name it for the website
@@ -103,10 +109,10 @@ jobs:
       # step is a no-op — the release still ships, but in-app updates
       # cannot ratchet forward from this release.
       - name: Sign DMG and publish latest.json for in-app updater
+        # env.TAURI_SIGNING_PRIVATE_KEY inherits from the job-level env
+        # block and is now populated before this if: resolves.
         if: env.TAURI_SIGNING_PRIVATE_KEY != ''
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ needs.check.outputs.version }}"
