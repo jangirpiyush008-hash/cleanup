@@ -329,10 +329,21 @@ fn is_temp_root(canon: &Path) -> bool {
 }
 
 fn is_within_any_temp(path: &Path) -> bool {
-    #[cfg(unix)]
-    let temps = ["/tmp", "/private/tmp", "/var/tmp"];
+    #[cfg(target_os = "macos")]
+    let temps: &[&str] = &[
+        "/tmp", "/private/tmp", "/var/tmp",
+        // v3.0.1: macOS's per-user $TMPDIR lives under /var/folders/XX/YYY/T/
+        // and /private/var/folders/XX/YYY/T/. Previous versions refused every
+        // path here, which both blocked temp cleanup on real Macs AND broke
+        // five safety tests that write fixtures to std::env::temp_dir().
+        // macOS periodically purges /var/folders itself, so the policy's
+        // intent (scoped-to-OS-temp) is preserved.
+        "/var/folders", "/private/var/folders",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let temps: &[&str] = &["/tmp", "/private/tmp", "/var/tmp"];
     #[cfg(windows)]
-    let temps = ["C:\\Windows\\Temp"];
+    let temps: &[&str] = &["C:\\Windows\\Temp"];
     for t in temps {
         if is_within(path, Path::new(t)) {
             return true;

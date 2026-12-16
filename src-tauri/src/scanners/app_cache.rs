@@ -66,14 +66,23 @@ impl Scanner for AppCacheScanner {
 
             match ctx.measured_size(&path) {
                 Ok(size) if size >= 50 * 1024 * 1024 => {
+                    // v3.0.1 safety fix: an unknown Caches subdir may be an
+                    // app's regenerable cache, but it may also be an app's
+                    // *user data* mis-filed under Caches (we have no bundle-id
+                    // attribution for third-party entries). Spec §7 says any
+                    // item we can't confidently classify Safe must default to
+                    // Review. The user still gets to tick it; we just don't
+                    // pre-select it under "Select safe items".
                     items.push(ScanItem::new(
                         path.to_string_lossy().into_owned(),
                         size,
                         format!("{} cache", pretty(&name)),
                         Category::ApplicationCache,
-                        RiskLevel::SafeToClean,
-                        "Application cache — temporary data the app can rebuild.",
-                        "Moved to Trash. The app rebuilds its cache as needed.",
+                        RiskLevel::Review,
+                        "Unrecognised entry under ~/Library/Caches. Probably a regenerable \
+                         application cache, but we can't attribute it to a specific app, so \
+                         it's listed for your review instead of auto-selected.",
+                        "Moved to Trash. If the owning app misbehaves afterwards, restore from Trash.",
                         None,
                     ));
                 }

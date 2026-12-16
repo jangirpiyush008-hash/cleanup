@@ -82,6 +82,32 @@ const TARGETS: &[Target] = &[
         recovery: "Moved to Trash. `npx playwright install` reinstalls them.",
         risk: RiskLevel::Review,
     },
+    // v3.0.1: Claude Code's sandbox VM snapshots accumulate per-session and
+    // are never garbage-collected automatically. Observed 11 GB on a single
+    // dev Mac that had been using Claude Code heavily for ~2 weeks. Safe to
+    // reclaim — Claude Code rebuilds the bundle it needs on the next tool run.
+    Target {
+        label: "Claude Code VM bundles",
+        subpath: "Library/Application Support/Claude/vm_bundles",
+        explanation: "Per-session sandbox snapshots Claude Code builds for tool execution. \
+                      Never garbage-collected automatically; can grow into tens of GB on heavy users.",
+        recovery: "Moved to Trash. Claude Code rebuilds a VM bundle the next time it needs one.",
+        risk: RiskLevel::SafeToClean,
+    },
+    Target {
+        label: "Claude Code caches",
+        subpath: "Library/Application Support/Claude/Cache",
+        explanation: "Claude Desktop / Claude Code HTTP + resource cache. Rebuilt on launch.",
+        recovery: "Moved to Trash. Claude rebuilds its cache automatically.",
+        risk: RiskLevel::SafeToClean,
+    },
+    Target {
+        label: "Claude Code caches (noindex)",
+        subpath: "Library/Application Support/Claude/Cache.noindex",
+        explanation: "Spotlight-excluded Claude cache. Rebuilt on launch.",
+        recovery: "Moved to Trash. Claude rebuilds its cache automatically.",
+        risk: RiskLevel::SafeToClean,
+    },
 ];
 
 #[cfg(target_os = "windows")]
