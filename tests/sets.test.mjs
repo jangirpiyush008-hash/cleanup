@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canSelect, dropMoved, getSet, leavesNoCopy, onDisk, putSet, selected } from '../src/lib/sets.js';
-import { collect, filter, sortBy } from '../src/lib/search.js';
+import { canSelect, dropMoved, getSet, leavesNoCopy, leavesNoPeer, onDisk, putSet, selected } from '../src/lib/sets.js';
+import { collect, filter, sortBy, typeOf } from '../src/lib/search.js';
 import { filterApps } from '../src/views/manage.js';
 import { linePaths } from '../src/views/live.js';
 import { visibleItems, itemRow } from '../src/views/scan.js';
@@ -65,4 +65,24 @@ test('an app without a recorded last use is not called unused', () => {
 test('a missing reading breaks the line instead of drawing zero', () => {
   const { line } = linePaths([1, null, 1], 1, 100, 10);
   assert.equal(line.split('M').length - 1, 2);
+});
+
+test('a similar photo needs a direct look-alike that stays', () => {
+  const S = state([]);
+  // a~b~c: a and c don't look alike.
+  putSet(S, 'near', { session_id: 'n', title: '', items: [item('a'), item('b'), item('c')] }, 'duplicates', { peers: { a: ['b'], b: ['a', 'c'], c: ['b'] } });
+  const set = () => getSet(S, 'near');
+  assert.equal(leavesNoPeer(set(), 'a'), false);
+  set().sel.add('a');
+  assert.equal(leavesNoPeer(set(), 'c'), false);
+  assert.equal(leavesNoPeer(set(), 'b'), true, 'a would have nothing left');
+  dropMoved(S, 'near', new Set(['a', 'c']));
+  assert.equal(leavesNoPeer(set(), 'b'), true, 'photos already moved do not count');
+});
+
+test('search by file type', () => {
+  const f = (path, kind = 'file') => typeOf({ kind, path });
+  assert.deepEqual([f('/a/x.JPG'), f('/a/x.dmg'), f('/a/x.tar.gz'), f('/a/x.weird'), f('/a/.npm', 'finding'), f('/a/com.apple.Safari', 'finding'), f('/a/Foo.app', 'finding'), f('/a', 'folder')],
+    ['image', 'installer', 'archive', 'other', 'folder', 'folder', 'app', 'folder']);
+  assert.deepEqual(filter([{ kind: 'file', name: 'a', path: '/a.mov' }, { kind: 'file', name: 'b', path: '/b.pdf' }], { type: 'video' }).map((e) => e.name), ['a']);
 });

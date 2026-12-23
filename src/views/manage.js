@@ -3,7 +3,7 @@
 // → Trash flow as the Smart Scan (lib/sets.js).
 import { html, raw } from '../lib/html.js';
 import * as fmt from '../lib/fmt.js';
-import { getSet, selected, total, canSelect, onDisk, leavesNoCopy } from '../lib/sets.js';
+import { getSet, selected, total, canSelect, onDisk, leavesNoCopy, leavesNoPeer } from '../lib/sets.js';
 import { pageHead, loadState } from './shell.js';
 import { itemRow } from './scan.js';
 import { ico, stat, note, empty, seg, select, search, reveal, reload } from './parts.js';
@@ -151,34 +151,39 @@ export function uninstall(S) {
 }
 
 // ─── Duplicate Finder: identical files ────────────────────────────
-export function dupGroups(S, r) {
-  const set = getSet(S, 'dup');
+export function dupGroups(S, r, key = 'dup') {
+  const near = key === 'near';
+  const set = getSet(S, key);
   const byPath = new Map(set.items.map((i) => [i.path, i]));
-  const shown = r.groups.slice(0, S.dupShown);
+  // Copies already moved are gone from the set; a group of one is settled.
+  const groups = r.groups.map((g) => ({ ...g, keepPath: g.files[g.suggested_keep]?.path, files: g.files.filter((f) => byPath.has(f.path)) })).filter((g) => g.files.length > 1);
+  const shown = groups.slice(0, S.dupShown);
   return html`
-    ${note('Tick the copies you want gone. At least one copy of every file always stays, and each file is compared byte for byte with a kept copy right before it moves.')}
+    ${near ? note('These are different files, so what you remove may not exist anywhere else. A photo can go only while one that looks like it stays. Use “Show in Finder” to compare at full size.', true)
+      : note('Tick the copies you want gone. At least one copy of every file always stays, and each file is compared byte for byte with a kept copy right before it moves.')}
     ${shown.map((g) => {
-      const image = /^(jpe?g|png|gif|webp|bmp|tiff?|heic)$/i.test(g.file_type || '');
+      const image = near || /^(jpe?g|png|gif|webp|bmp|tiff?|heic)$/i.test(g.file_type || '');
       return html`<section class="card dup">
-        <div class="card-head card-head--pad"><h3>${ico(image ? 'photo' : 'copy')} ${fmt.count(g.files.length, 'copy', 'copies')} · <span class="subtle">${g.file_type || 'file'}, ${fmt.bytes(g.size_bytes)} each</span></h3><span class="num">${fmt.bytes(g.reclaimable_bytes)} extra</span></div>
-        <div class="list">${g.files.map((f, n) => {
+        <div class="card-head card-head--pad"><h3>${ico(image ? 'photo' : 'copy')} ${near ? fmt.count(g.files.length, 'similar photo') : html`${fmt.count(g.files.length, 'copy', 'copies')} · <span class="subtle">${g.file_type || 'file'}, ${fmt.bytes(g.size_bytes)} each</span>`}</h3><span class="num">${near ? html`up to ${fmt.bytes(g.potential_bytes)}` : html`${fmt.bytes(g.reclaimable_bytes)} extra`}</span></div>
+        <div class="list">${g.files.map((f) => {
           const i = byPath.get(f.path);
-          const last = i && !set.sel.has(i.id) && leavesNoCopy(set, g, f.path);
+          const last = i && !set.sel.has(i.id) && (near ? leavesNoPeer(set, i.id) : leavesNoCopy(set, g, f.path));
           const ok = i && canSelect(i) && !last;
           const checked = i && set.sel.has(i.id);
-          return html`<div class="row item item--dup ${checked ? 'is-selected' : ''}">
-            <input type="checkbox" class="check" data-action="toggle-item" data-set="dup" data-id="${i?.id || ''}" aria-label="Select this copy of ${f.path.split(/[\\/]/).pop()}" ${checked ? raw('checked') : ''} ${ok ? '' : raw('disabled')}>
+          const why = i?.skip_reason || (last ? (near ? 'A photo that looks like this one has to stay.' : 'The last copy always stays.') : f.last_modified ? `Changed ${fmt.ago(f.last_modified)}` : i?.modified ? `Changed ${fmt.agoSecs(i.modified)}` : '');
+          return html`<div class="row item item--dup ${near ? 'item--near' : ''} ${checked ? 'is-selected' : ''}">
+            <input type="checkbox" class="check" data-action="toggle-item" data-set="${key}" data-id="${i?.id || ''}" aria-label="Select ${near ? '' : 'this copy of '}${f.path.split(/[\\/]/).pop()}" ${checked ? raw('checked') : ''} ${ok || checked ? '' : raw('disabled')}>
             ${image ? html`<span class="thumb" data-preview="${f.path}"></span>` : ''}
-            <div class="item__main"><div class="item__name">${f.path.split(/[\\/]/).pop()} ${n === g.suggested_keep ? html`<span class="badge badge--accent badge--plain">Suggested to keep</span>` : ''}</div>
+            <div class="item__main"><div class="item__name">${f.path.split(/[\\/]/).pop()} ${near ? html`<span class="subtle">${f.width}×${f.height} ${f.format}</span>` : ''} ${f.path === g.keepPath ? html`<span class="badge badge--accent badge--plain">Suggested to keep</span>` : ''}</div>
               <div class="item__path mono" title="${f.path}">${short(S, f.path)}</div>
-              <div class="item__why subtle">${last ? 'The last copy always stays.' : i?.skip_reason || (f.last_modified ? `Changed ${fmt.ago(f.last_modified)}` : '')}</div></div>
+              <div class="item__why subtle">${why}</div></div>
             <span class="item__size num">${fmt.bytes(i ? onDisk(i) : f.size_bytes)}</span>${reveal(f.path)}</div>`;
         })}</div>
         ${g.suggestion_reason ? html`<div class="card-foot subtle">${ico('info')} ${g.suggestion_reason}</div>` : ''}
       </section>`;
     })}
-    ${r.groups.length > shown.length ? html`<button class="btn btn--secondary" data-action="dup-more">Show more (${r.groups.length - shown.length} left)</button>` : ''}
-    ${setBar(S, 'dup')}`;
+    ${groups.length > shown.length ? html`<button class="btn btn--secondary" data-action="dup-more">Show more (${groups.length - shown.length} left)</button>` : ''}
+    ${setBar(S, key)}`;
 }
 
 // ─── Developer Center ─────────────────────────────────────────────

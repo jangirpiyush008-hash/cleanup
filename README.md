@@ -42,7 +42,7 @@ MacCleanup/
 
 ## Requirements
 
-- **Rust 1.77.2+** (`rustup` — you have 1.95 already).
+- **Rust 1.94 or newer** (`rustup`).
 - **Node 20+** (for `@tauri-apps/cli`; you have 22).
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
 - **Windows**: Visual Studio Build Tools + WebView2. GitHub Actions handles

@@ -65,11 +65,17 @@ export function performance(S) {
       <tbody>${p.history.slice(-15).reverse().map((h) => html`<tr><td class="num">${new Date(h.at_ms).toLocaleTimeString()}</td>${Object.entries(CHARTS).map(([k, c]) => html`<td class="num">${c[1](h[k])}</td>`)}</tr>`)}</tbody></table></div></details>
     <section class="card"><div class="card-head card-head--pad"><h3>Apps and processes</h3>${seg('Sort by', 'perf-sort', S.perfSort, [['cpu', 'Processor'], ['memory', 'Memory']])}</div>
       <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Processes</th><th>Processor</th><th>Memory</th></tr></thead><tbody>${programs.map((x) => html`<tr><td>${x.name}${x.is_app ? '' : html` <span class="subtle">background</span>`}</td><td class="num">${x.processes}</td><td class="num">${p.warmed_up ? fmt.percent(x.cpu, 1) : '…'}</td><td class="num">${fmt.bytes(x.memory)}</td></tr>`)}</tbody></table></div>
-      <div class="card-foot subtle">Processor share is of one core, so a busy app can pass 100%. To quit one, use the app itself or Activity Monitor.</div></section>
+      <div class="card-foot subtle">Processor share is of one core, so a busy app can pass 100%. To quit one, use the app itself or Activity Monitor.${p.suspended?.length ? ` Suspended right now: ${p.suspended.join(', ')}.` : ''} macOS doesn’t tell other apps which ones aren’t responding; Activity Monitor shows that.</div></section>
     <div class="grid-2">
       <section class="card card--pad"><div class="card-head"><h3>Battery</h3></div>${b ? html`<dl class="kv"><dt>Charge</dt><dd>${fmt.percent(b.percent)}</dd><dt>Power</dt><dd>${yes(b.on_ac, 'Plugged in', 'On battery')}${b.charging ? ', charging' : ''}</dd><dt>Health</dt><dd>${fmt.percent(b.health_percent)}</dd><dt>Cycles</dt><dd>${b.cycles ?? 'Unavailable'}</dd><dt>Temperature</dt><dd>${b.temperature_c == null ? 'Unavailable' : `${b.temperature_c.toFixed(1)} °C`}</dd></dl>` : html`<p class="subtle">No battery was reported.</p>`}</section>
-      <section class="card card--pad"><div class="card-head"><h3>Disks</h3></div>${p.volumes.map((v) => volume(v))}</section>
+      <section class="card card--pad"><div class="card-head"><h3>Disks</h3></div>${p.volumes.map((v) => volume(v))}${drive(S.data.drive)}</section>
     </div>`;
+}
+function drive(slot) {
+  if (!slot || slot.status === 'loading') return '';
+  const d = slot.data;
+  const smart = { verified: 'No problem reported', failing: 'The drive reports it is failing. Back up now.' }[d?.smart] || 'Unavailable';
+  return html`<dl class="kv"><dt>Drive health</dt><dd>${d?.smart === 'failing' ? html`<b class="text-warn">${smart}</b>` : smart}</dd>${d?.name ? html`<dt>Startup drive</dt><dd>${d.name}${d.solid_state == null ? '' : d.solid_state ? ', solid state' : ', hard disk'}</dd>` : ''}</dl>`;
 }
 function volume(v) {
   const totalB = v.total_bytes, free = v.available_bytes;
@@ -102,7 +108,7 @@ function reply(m, n) {
 // ─── Automation ───────────────────────────────────────────────────
 const AUTO = [
   ['disk-space', 'disk_space', 'Low disk space', 'Checks free space every hour.', 'disk_percent', [[5, 'Under 5%'], [10, 'Under 10%'], [20, 'Under 20%']]],
-  ['reminder', 'reminder', 'Scan reminder', 'Reminds you when you haven’t scanned for a while.', 'reminder_days', [[7, '7 days'], [14, '14 days'], [30, '30 days']]],
+  ['reminder', 'reminder', 'Scan reminder', 'Reminds you to run a scan at the interval you choose.', 'reminder_days', [[7, '7 days'], [14, '14 days'], [30, '30 days']]],
   ['storage', 'storage', 'Storage review', 'Measures storage, then reports growing folders and large files.', 'storage_days', [[7, 'Weekly'], [30, 'Monthly']]],
   ['developer', 'developer', 'Developer review', 'Measures developer caches and build output.', 'developer_days', [[7, 'Weekly'], [30, 'Monthly']]],
 ];
@@ -111,14 +117,15 @@ export function automation(S) {
   const head = pageHead({ eyebrow: 'Automation', title: 'Checks that run for you', sub: 'They only look and report. Nothing is ever cleaned on a schedule.' });
   const st = loadState(slot, { what: 'your schedule' });
   if (st) return html`${head}${st}`;
-  const { settings: s, tasks, notices } = slot.data;
+  const { settings: s, tasks, notices, background: bg } = slot.data;
   return html`${head}
-    ${note('Checks run while MacBot is open. If one is due while it’s closed, it runs the next time you open it.')}
+    ${note(bg?.enabled ? 'Checks also run while MacBot is closed: macOS starts them once an hour, and you see a small notice if there is something to report.' : 'Checks run while MacBot is open. If one is due while it’s closed, it runs the next time you open it.')}
     <section class="card settings">${AUTO.map(([id, k, t, d, unit, opts]) => {
       const x = tasks.find((y) => y.id === id) || {};
       return html`<div class="setting"><div><div class="setting__title">${t}</div><div class="subtle">${d} ${x.last_run ? `Last ran ${fmt.agoSecs(x.last_run)}.` : ''} ${s[k] && x.next_run ? `Next: ${x.next_run * 1000 <= Date.now() ? 'within a few minutes' : fmt.dateTime(x.next_run * 1000)}.` : ''}</div></div>
         <div class="setting__side">${s[k] ? html`<div class="seg" role="group" aria-label="${t}">${opts.map(([v, l]) => html`<button class="seg__btn" aria-pressed="${s[unit] === v}" data-action="auto-set" data-k="${unit}" data-v="${v}">${l}</button>`)}</div>` : ''}${toggle('auto-toggle', s[k], t, `data-k="${k}"`)}</div></div>`;
     })}
+      ${bg?.supported ? html`<div class="setting"><div><div class="setting__title">Also check while MacBot is closed</div><div class="subtle">${bg.reason && !bg.enabled ? bg.reason : 'Adds one small schedule file for macOS. Turning this off removes it.'}</div></div>${bg.reason && !bg.enabled ? '' : toggle('background-toggle', bg.enabled, 'Also check while MacBot is closed')}</div>` : ''}
       <div class="setting"><div><div class="setting__title">App updates</div><div class="subtle">Checks once a day for a new version of this app.</div></div>${toggle('toggle-autoupdate', S.ui.autoUpdate, 'Check for app updates')}</div>
     </section>
     <section class="card"><div class="card-head card-head--pad"><h3>Reports</h3><span class="subtle">${notices.length}</span></div>

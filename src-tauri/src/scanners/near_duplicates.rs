@@ -7,7 +7,9 @@
 // aspect ratios agree within 10 %; groups are the connected components.
 //
 // Hard rules enforced:
-//   - RECOMMENDATION ONLY. Every image is `Protected`; every group carries
+//   - RECOMMENDATION ONLY. This report removes nothing. The review screen
+//     builds its own list (`commands_v4::similar_set`), nothing in it is
+//     preselected, and a look-alike must stay. Every group carries
 //     `recommendation_only: true`; nothing produces a `ScanItem`. A near-
 //     duplicate is never presented as an exact duplicate — exact copies
 //     come only from `duplicates.rs` (SHA-256).
@@ -376,6 +378,14 @@ fn aspect_close(a: &Hashed, b: &Hashed) -> bool {
     let ra = a.w as f64 / a.h.max(1) as f64;
     let rb = b.w as f64 / b.h.max(1) as f64;
     (ra - rb).abs() / ra.max(rb) <= 0.10
+}
+
+/// Do these two directly look alike? The same test that links a group.
+pub fn alike(a: &NearDuplicateImage, b: &NearDuplicateImage, threshold: u32) -> bool {
+    let h = |i: &NearDuplicateImage| u64::from_str_radix(&i.dhash, 16).ok();
+    let ratio = |i: &NearDuplicateImage| i.width as f64 / i.height.max(1) as f64;
+    let (ra, rb) = (ratio(a), ratio(b));
+    h(a).zip(h(b)).map_or(false, |(x, y)| (x ^ y).count_ones() <= threshold) && (ra - rb).abs() / ra.max(rb) <= 0.10
 }
 
 pub fn build_with(ctx: &ScanContext, roots: &[NearRoot], opts: &NearOptions) -> NearDuplicateReport {

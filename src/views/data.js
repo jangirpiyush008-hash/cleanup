@@ -211,8 +211,8 @@ export function duplicates(S) {
   const tab = S.dupTab;
   const head = pageHead({
     eyebrow: 'Duplicates', title: tab === 'exact' ? 'Identical files' : 'Similar photos',
-    sub: html`${tab === 'exact' ? 'Matched by size, then by content. MacBot suggests which copy to keep; you decide.' : 'Visually similar images (resized, re-saved or lightly edited). Suggestions only — similar is not identical.'}
-      <span class="where">Looking in <b>${S.dupRoot ? html`<span class="mono">${placeLabel(S.dupRoot, S)}</span>` : 'Downloads, Desktop, Documents, Pictures, Movies and Music'}</b></span>`,
+    sub: html`${tab === 'exact' ? 'Matched by size, then by content. MacBot suggests which copy to keep; you decide.' : 'Photos that look alike: resized, re-saved or lightly edited. Similar is not identical, so compare them first.'}
+      <span class="where">Looking in <b>${S.dupRoot ? html`<span class="mono">${placeLabel(S.dupRoot, S)}</span>` : tab === 'exact' ? 'Downloads, Desktop, Documents, Pictures, Movies and Music' : 'Pictures, Downloads, Desktop and Documents'}</b></span>`,
     actions: html`<div class="seg" role="tablist">
       <button class="seg__btn" role="tab" aria-selected="${tab === 'exact'}" data-action="dup-tab" data-tab="exact">Identical</button>
       <button class="seg__btn" role="tab" aria-selected="${tab === 'similar'}" data-action="dup-tab" data-tab="similar">Similar photos</button>
@@ -225,7 +225,7 @@ export function duplicates(S) {
   const level = tab === 'similar' ? html`<div class="toolbar"><span class="subtle">How alike</span>${seg('How alike', 'near-level', S.nearLevel, [[2, 'Nearly the same'], [6, 'Similar'], [12, 'Loosely similar']])}</div>` : '';
   const st = loadState(slot, { what: tab === 'exact' ? 'files for duplicates' : 'photos' });
   if (st) return html`${head}${level}${st}`;
-  const r = tab === 'exact' ? slot.data.report : slot.data;
+  const r = slot.data.report;
   const groups = r.groups || [];
   const statBlock = tab === 'exact'
     ? html`<div class="storage-stats">
@@ -243,35 +243,8 @@ export function duplicates(S) {
   return html`
     ${head}${level}${statBlock}
     ${r.roots?.some((x) => x.status !== 'scanned') ? html`<div class="note">${raw(icon('info', 'icon icon--sm'))}<div>Folders not read: ${r.roots.filter((x) => x.status !== 'scanned').map((x) => `${x.label} (${x.status})`).join(', ')}.</div></div>` : ''}
-    ${groups.length && tab === 'exact' ? dupGroups(S, r) : groups.length ? groups.slice(0, 60).map((g) => dupGroup(S, g, tab)) : html`<div class="card empty"><div class="empty__title">No ${tab === 'exact' ? 'duplicates' : 'similar photos'} found</div><div>Nothing matched in the folders MacBot checked.</div></div>`}
-    ${tab === 'similar' && (groups.length > 60 || r.groups_truncated) ? html`<p class="subtle center">Showing the ${Math.min(60, groups.length)} largest groups.</p>` : ''}`;
-}
-
-function dupGroup(S, g, tab) {
-  const keep = tab === 'exact' ? g.suggested_keep : g.suggested_keep;
-  const bytes = tab === 'exact' ? g.reclaimable_bytes : g.potential_bytes;
-  return html`
-    <section class="card dup">
-      <div class="card-head card-head--pad">
-        <h3>${raw(icon(tab === 'exact' ? 'copy' : 'photo'))} ${fmt.count(g.files.length, 'copy', 'copies')}${tab === 'exact' ? html` · <span class="mono subtle">${g.file_type || 'file'}</span>` : html` · <span class="subtle">distance ≤ ${g.max_distance}</span>`}</h3>
-        <span class="num">${fmt.bytes(bytes)} extra</span>
-      </div>
-      <div class="list">
-        ${g.files.map((f, i) => html`
-          <div class="row item item--near">
-            <span class="thumb" data-preview="${f.path}"></span><span class="dup__keep">${i === keep ? html`<span class="badge badge--accent badge--plain">Keep</span>` : ''}</span>
-            <div class="item__main">
-              <div class="item__name">${f.path.split(/[\\/]/).pop()}${tab === 'similar' ? html` <span class="subtle">${f.width}×${f.height} · ${f.format}</span>` : ''}</div>
-              <div class="item__path mono" title="${f.path}">${fmt.shortPath(f.path, home(S), 74)}</div>
-              ${f.reason ? html`<div class="item__why subtle">${f.reason}</div>` : ''}
-            </div>
-            ${classBadge(f.class)}
-            <span class="item__size num">${fmt.bytes(f.size_bytes)}</span>
-            ${revealBtn(f.path)}
-          </div>`)}
-      </div>
-      ${g.suggestion_reason ? html`<div class="card-foot subtle">${raw(icon('info', 'icon icon--sm'))} ${g.suggestion_reason}</div>` : ''}
-    </section>`;
+    ${groups.length ? dupGroups(S, r, tab === 'exact' ? 'dup' : 'near') : html`<div class="card empty"><div class="empty__title">No ${tab === 'exact' ? 'duplicates' : 'similar photos'} found</div><div>Nothing matched in the folders MacBot checked.</div></div>`}
+    ${r.groups_truncated ? html`<p class="subtle center">Only the largest groups are listed.</p>` : ''}`;
 }
 
 // ─── Photos & media ───────────────────────────────────────────────

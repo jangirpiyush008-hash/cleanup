@@ -3,6 +3,15 @@
 Newest first. The section for a version becomes its GitHub release body
 and the "What's new" text in the in-app updater (scripts/release-notes.mjs).
 
+## 4.1.0
+
+- Privacy & Security: shows whether disk encryption, the firewall and other macOS protections are on, and which programs start by themselves. It only reads.
+- Similar photos can be cleaned too. Nothing is preselected, and a photo that looks alike always stays.
+- Drive health, as the startup drive reports it.
+- Automation can also check while MacBot is closed. Off until you switch it on.
+- Search has a file type filter.
+- Items on a read-only disk now say so.
+
 ## 4.0.0
 
 **New**

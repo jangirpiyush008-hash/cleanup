@@ -78,6 +78,9 @@ pub struct Sample {
     pub by_cpu: Vec<Program>,
     pub by_memory: Vec<Program>,
     pub process_count: usize,
+    /// Programs macOS reports as suspended. Not the same as "not responding",
+    /// which macOS offers no public way to ask.
+    pub suspended: Vec<String>,
     pub uptime_secs: u64,
     pub history: Vec<Point>,
 }
@@ -203,6 +206,12 @@ impl Sampler {
             by_cpu,
             by_memory,
             process_count: inner.sys.processes().values().filter(|p| p.thread_kind().is_none()).count(),
+            suspended: {
+                let mut v: Vec<String> = inner.sys.processes().values().filter(|p| p.thread_kind().is_none() && p.status() == sysinfo::ProcessStatus::Stop).map(|p| app_of(p.exe()).unwrap_or_else(|| p.name().to_string_lossy().into_owned())).collect();
+                v.sort();
+                v.dedup();
+                v
+            },
             uptime_secs: System::uptime(),
             history: inner.history.iter().copied().collect(),
         };

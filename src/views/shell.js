@@ -33,6 +33,7 @@ export const NAV = [
     { route: 'maintenance', label: 'System Maintenance', icon: 'restore' },
     { route: 'automation', label: 'Automation', icon: 'clock' },
     { route: 'history', label: 'History', icon: 'history' },
+    { route: 'privacy', label: 'Privacy & Security', icon: 'lock' },
     { route: 'permissions', label: 'Permissions', icon: 'key' },
     { route: 'coverage', label: 'Scan coverage', icon: 'shieldCheck' },
   ] },

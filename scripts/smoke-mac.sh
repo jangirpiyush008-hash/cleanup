@@ -23,3 +23,10 @@ ls -la "$DATA"
 sqlite3 "$DATA/operations.sqlite" .tables
 if ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i "^$BIN"; then echo "crash report found"; exit 1; fi
 kill "$PID"
+sleep 2
+# The scheduled checks run without a window and must end by themselves.
+"$APP/Contents/MacOS/$BIN" --background-checks & CHECK=$!
+for _ in $(seq 20); do kill -0 "$CHECK" 2>/dev/null || break; sleep 1; done
+if kill -0 "$CHECK" 2>/dev/null; then kill "$CHECK"; echo "background check did not end"; exit 1; fi
+wait "$CHECK"
+echo "background check ended"

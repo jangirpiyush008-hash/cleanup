@@ -312,3 +312,119 @@ fn macos_uninstall_and_restore_a_fixture_app() {
     fs::remove_dir_all(caches).unwrap();
     fs::remove_file(pref).unwrap();
 }
+
+/// Similar photos: a chain A~B~C where A and C don't look alike. Removing a
+/// photo needs a direct, unchanged look-alike that isn't selected itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn similar_photo_review_keeps_a_lookalike() {
+    use maccleanup_lib::commands_v4::similar_set;
+    use maccleanup_lib::engine::{check_selection, run, Mover};
+    use maccleanup_lib::history::{History, HistoryState};
+    use maccleanup_lib::models::*;
+    use maccleanup_lib::safety::{authorize::Authorizer, process::ProcessSnapshot};
+    use maccleanup_lib::scanners::near_duplicates::{build_with, NearOptions, NearRoot};
+    struct Folder(PathBuf);
+    impl Mover for Folder {
+        fn move_to_trash(&self, p: &Path) -> Result<Option<PathBuf>, String> {
+            let to = self.0.join(p.file_name().unwrap());
+            fs::rename(p, &to).map_err(|e| e.to_string())?;
+            Ok(Some(to))
+        }
+    }
+    let _home = HOME.lock().unwrap_or_else(|p| p.into_inner());
+    let base = sandbox("similar-home");
+    std::env::set_var("HOME", &base);
+    let pics = base.join("Pics");
+    fs::create_dir_all(&pics).unwrap();
+    fs::create_dir_all(base.join("trash")).unwrap();
+    let photo = image::RgbImage::from_fn(640, 480, |x, y| {
+        let v = ((x as f32 / 53.0).sin() * 60.0 + (y as f32 / 41.0).cos() * 60.0 + 128.0) as u8;
+        image::Rgb([v, v.wrapping_add((x % 7) as u8), 255 - v])
+    });
+    photo.save(pics.join("big.png")).unwrap();
+    image::imageops::resize(&photo, 480, 360, image::imageops::FilterType::Triangle).save(pics.join("small.png")).unwrap();
+    image::imageops::resize(&photo, 320, 240, image::imageops::FilterType::Triangle).save(pics.join("tiny.png")).unwrap();
+    let c = ctx(ScanMode::Deep, None);
+    let mut r = build_with(&c, &[NearRoot { label: "t".into(), path: pics.clone() }], &NearOptions { min_size: 100, ..Default::default() });
+    assert_eq!((r.groups.len(), r.groups[0].files.len()), (1, 3));
+
+    let get = |set: &maccleanup_lib::engine::CandidateSet, n: &str| set.items.iter().find(|i| i.path.ends_with(n)).unwrap().clone();
+    // The chain, by hand: big and tiny are each within 8 bits of small only.
+    for f in &mut r.groups[0].files {
+        f.dhash = format!("{:016x}", if f.path.ends_with("big.png") { 0u64 } else if f.path.ends_with("small.png") { 0xff } else { 0xffff });
+    }
+    let (chain, peers) = similar_set(&r, &Default::default());
+    assert!(chain.items.iter().all(|i| i.eligible && i.risk == RiskLevel::Review), "{:?}", chain.items.iter().map(|i| &i.skip_reason).collect::<Vec<_>>());
+    assert_eq!(peers[&get(&chain, "big.png").id], [get(&chain, "small.png").id.clone()]);
+    assert!(check_selection(&[get(&chain, "big.png"), get(&chain, "small.png")], &chain.scope).unwrap_err().contains("Keep at least one"));
+    assert!(check_selection(&[get(&chain, "big.png"), get(&chain, "tiny.png")], &chain.scope).is_ok());
+
+    let hist = HistoryState { store: std::sync::Mutex::new(Some(History::in_memory().unwrap())), error: None };
+    let auth = Authorizer::with_snapshot(Default::default(), chain.scope.clone(), ProcessSnapshot::empty());
+    let go = |i: ScanItem| run(vec![i], "similar", &auth, &hist, &Folder(base.join("trash")), &mut |_| {}).unwrap().results.remove(0).outcome;
+    assert!(matches!(go(get(&chain, "tiny.png")), DeletionOutcome::MovedToTrash));
+    // The photo that would stay was replaced after the comparison.
+    fs::write(pics.join("small.png"), b"something else").unwrap();
+    assert!(matches!(go(get(&chain, "big.png")), DeletionOutcome::Skipped { reason } if reason.contains("No unchanged similar photo")));
+    assert!(pics.join("big.png").exists() && !pics.join("tiny.png").exists());
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// A cache folder on a read-only disk: measured, refused with a clear
+/// reason, and still there. Mounts its own small disk below `at`.
+#[cfg(unix)]
+fn read_only_disk_is_refused(file: &Path) {
+    use maccleanup_lib::engine::{preview, prepare, CandidateSet};
+    use maccleanup_lib::models::{Category, RiskLevel, ScanItem};
+    use maccleanup_lib::safety::{authorize::{Authorizer, CleanupScope}, process::ProcessSnapshot};
+    let mut set = CandidateSet { items: vec![ScanItem::new(file.to_string_lossy().into_owned(), 5000, "c", Category::Temp, RiskLevel::SafeToClean, "", "", None)], ..Default::default() };
+    prepare(&mut set, &Default::default(), false);
+    println!("read-only: size {} allocated {:?} eligible {} {:?}", set.items[0].size, set.items[0].allocated, set.items[0].eligible, set.items[0].skip_reason);
+    let v = preview(set.items, &Authorizer::with_snapshot(Default::default(), CleanupScope::Standard, ProcessSnapshot::empty()));
+    println!("verdict {:?}", v[0].reason);
+    assert!(!v[0].would_move && file.exists());
+    assert!(v[0].reason.as_deref().unwrap().contains("read-only"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn read_only_disk_linux() {
+    let base = sandbox("ro");
+    let disk = base.join("disk");
+    fs::create_dir_all(&disk).unwrap();
+    let mount = |args: &[&str]| std::process::Command::new("mount").args(args).arg(&disk).output().map_or(false, |o| o.status.success());
+    if !mount(&["-t", "tmpfs", "tmpfs"]) {
+        fs::remove_dir_all(base).unwrap();
+        return println!("SKIPPED: this account can't mount a disk");
+    }
+    write(&disk.join("cache/blob"), 5000);
+    let ro = mount(&["-o", "remount,ro"]);
+    let r = std::panic::catch_unwind(|| read_only_disk_is_refused(&disk.join("cache")));
+    std::process::Command::new("umount").arg(&disk).status().unwrap();
+    fs::remove_dir_all(base).unwrap();
+    assert!(ro);
+    r.unwrap();
+}
+
+/// Real macOS, with a disk image it makes, mounts read-only and removes.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "mounts a disk image; run in CI"]
+fn macos_read_only_disk_image() {
+    let base = sandbox("ro");
+    let (src, img, disk) = (base.join("src"), base.join("d.dmg"), base.join("disk"));
+    fs::create_dir_all(&disk).unwrap();
+    write(&src.join("cache/blob"), 5000);
+    let hdi = |a: &[&std::ffi::OsStr]| std::process::Command::new("/usr/bin/hdiutil").args(a).output().unwrap();
+    let s = std::ffi::OsStr::new;
+    let made = hdi(&[s("create"), s("-srcfolder"), src.as_os_str(), s("-format"), s("UDRO"), img.as_os_str()]);
+    assert!(made.status.success(), "{:?}", made);
+    let on = hdi(&[s("attach"), s("-readonly"), s("-nobrowse"), s("-mountpoint"), disk.as_os_str(), img.as_os_str()]);
+    assert!(on.status.success(), "{:?}", on);
+    let r = std::panic::catch_unwind(|| read_only_disk_is_refused(&disk.join("cache")));
+    let off = hdi(&[s("detach"), s("-force"), disk.as_os_str()]);
+    assert!(off.status.success(), "{:?}", off);
+    fs::remove_dir_all(base).unwrap();
+    r.unwrap();
+}

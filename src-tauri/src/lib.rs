@@ -4,6 +4,7 @@
 pub mod app_manager;
 pub mod assistant;
 pub mod automation;
+pub mod background;
 pub mod commands;
 pub mod commands_v4;
 pub mod developer;
@@ -18,11 +19,16 @@ pub mod platform;
 pub mod progress;
 pub mod safety;
 pub mod scanners;
+pub mod security;
 
 use commands::{DiscoveryState, SessionState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Started by launchd for the scheduled checks: no window, no Dock icon.
+    if std::env::args().nth(1).as_deref() == Some(background::FLAG) {
+        return background::run();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -113,6 +119,12 @@ pub fn run() {
             commands_v4::automation_set,
             commands_v4::automation_seen,
             commands_v4::assistant_ask,
+            // v4.1
+            commands_v4::similar_review,
+            commands_v4::security_report,
+            commands_v4::security_open_settings,
+            commands_v4::drive_health,
+            commands_v4::background_set,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

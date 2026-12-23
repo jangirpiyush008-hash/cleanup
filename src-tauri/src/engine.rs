@@ -48,6 +48,7 @@ pub fn run(
     on_item: &mut dyn FnMut(&DeletionResult),
 ) -> Result<RunResult, String> {
     check_selection(&items, auth.scope())?;
+    auth.selecting(&items);
     let op = uuid::Uuid::new_v4().to_string();
     let free = crate::platform::home_volume_stats().free;
     history.with(|h| h.begin(&op, auth.scope().kind(), title, items.len(), free).map_err(|e| e.to_string()))?;
@@ -124,11 +125,21 @@ pub fn check_selection(items: &[ScanItem], scope: &CleanupScope) -> Result<(), S
             }
         }
     }
+    if let CleanupScope::SimilarPhotos { peers } = scope {
+        let selected: std::collections::HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+        for i in items {
+            let like = peers.get(&i.path).ok_or("A selected photo is not part of a similar group.")?;
+            if like.iter().all(|p| selected.contains(p.path.as_str())) {
+                return Err(format!("No photo that looks like \"{}\" would be left. Keep at least one.", i.display_name));
+            }
+        }
+    }
     Ok(())
 }
 
 /// Dry run through the same pipeline. Moves nothing, records nothing.
 pub fn preview(items: Vec<ScanItem>, auth: &Authorizer) -> Vec<PreflightVerdict> {
+    auth.selecting(&items);
     items
         .into_iter()
         .map(|item| match auth.authorize(&item) {

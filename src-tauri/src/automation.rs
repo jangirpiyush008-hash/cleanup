@@ -1,5 +1,5 @@
 // v4: Automation. Optional checks that run on a schedule while MacBot is
-// open. All of them only look and leave a note; none can remove anything.
+// open, and if the user wants, while it is closed (background.rs). All of them only look and leave a note; none can remove anything.
 // This module has no way to: it never touches the deletion engine or a
 // mutating tool (a test holds it to that).
 //
@@ -103,29 +103,34 @@ pub fn start(app: tauri::AppHandle) {
         use tauri::{Emitter, Manager};
         std::thread::sleep(std::time::Duration::from_secs(20)); // let the app settle
         loop {
-            let history = app.state::<HistoryState>();
-            if let Ok((cfg, mut runs)) = read(&history) {
-                for t in due(&cfg, &runs, chrono::Utc::now().timestamp()) {
-                    // Recorded first: a check that crashes doesn't repeat every minute.
-                    runs.insert(t.into(), chrono::Utc::now().timestamp());
-                    if history.with(|h| h.set_setting("automation.runs", &runs)).is_err() {
-                        break;
-                    }
-                    if let Some((title, detail, sev)) = check(t, &cfg, &history, &app.state::<DiscoveryState>()) {
-                        // The same low-space note every hour helps nobody.
-                        let repeat = history.with(|h| h.notices(20).map_err(|e| e.to_string())).map_or(false, |n| {
-                            n.iter().find(|n| n.task == t).map_or(false, |n| n.title == title && !n.seen)
-                        });
-                        if !repeat {
-                            let _ = history.with(|h| h.add_notice(t, &title, &detail, sev).map_err(|e| e.to_string()));
-                            let _ = app.emit("mc:notice", serde_json::json!({ "task": t, "title": title }));
-                        }
-                    }
-                }
-            }
+            run_due(&app.state::<HistoryState>(), &app.state::<DiscoveryState>(), &mut |t, title, _| {
+                let _ = app.emit("mc:notice", serde_json::json!({ "task": t, "title": title }));
+            });
             std::thread::sleep(std::time::Duration::from_secs(60));
         }
     });
+}
+
+/// Run whatever is due, once. `tell` hears about each new note.
+pub fn run_due(history: &HistoryState, dstate: &DiscoveryState, tell: &mut dyn FnMut(&str, &str, &str)) {
+    let Ok((cfg, mut runs)) = read(history) else { return };
+    for t in due(&cfg, &runs, chrono::Utc::now().timestamp()) {
+        // Recorded first: a check that crashes doesn't repeat every minute.
+        runs.insert(t.into(), chrono::Utc::now().timestamp());
+        if history.with(|h| h.set_setting("automation.runs", &runs)).is_err() {
+            break;
+        }
+        if let Some((title, detail, sev)) = check(t, &cfg, history, dstate) {
+            // The same low-space note every hour helps nobody.
+            let repeat = history.with(|h| h.notices(20).map_err(|e| e.to_string())).map_or(false, |n| {
+                n.iter().find(|n| n.task == t).map_or(false, |n| n.title == title && !n.seen)
+            });
+            if !repeat {
+                let _ = history.with(|h| h.add_notice(t, &title, &detail, sev).map_err(|e| e.to_string()));
+                tell(t, &title, &detail);
+            }
+        }
+    }
 }
 
 fn gb(b: u64) -> String {
@@ -220,6 +225,18 @@ mod tests {
         assert!(low_space(5, 100, 10).is_some());
         assert!(low_space(10, 100, 10).is_none());
         assert!(low_space(0, 0, 10).is_none(), "unknown capacity is not low space");
+    }
+
+    #[test]
+    fn a_due_check_runs_once_and_leaves_one_note() {
+        let h = HistoryState { store: std::sync::Mutex::new(Some(crate::history::History::in_memory().unwrap())), error: None };
+        h.with(|h| h.set_setting("automation", &Automation { reminder: true, ..Default::default() })).unwrap();
+        let mut told = Vec::new();
+        for _ in 0..2 {
+            run_due(&h, &DiscoveryState::default(), &mut |t, _, _| told.push(t.to_string()));
+        }
+        assert_eq!(told, ["reminder"]);
+        assert_eq!(h.with(|h| h.notices(9).map_err(|e| e.to_string())).unwrap().len(), 1);
     }
 
     /// Scheduled work must stay unable to remove anything.

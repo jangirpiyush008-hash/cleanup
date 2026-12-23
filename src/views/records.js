@@ -1,7 +1,7 @@
 // History and recovery, storage growth, search, and protection settings.
 import { html, raw } from '../lib/html.js';
 import * as fmt from '../lib/fmt.js';
-import { collect, filter, sortBy, options, KINDS } from '../lib/search.js';
+import { collect, filter, sortBy, options, KINDS, TYPES } from '../lib/search.js';
 import { pageHead, loadState } from './shell.js';
 import { activityList, categoryBars } from './home.js';
 import { ico, stat, note, empty, seg, select, search as searchBox, reveal } from './parts.js';
@@ -88,7 +88,7 @@ export function searchView(S) {
     ${pageHead({ eyebrow: 'Search', title: 'Search what MacBot has measured', sub: 'Covers this session’s scans, storage maps, apps and duplicates. It doesn’t read the disk.' })}
     <section class="card card--pad find">
       ${searchBox('find-q', f.q, 'Name, path, app or category')}
-      <div class="toolbar">${select('Kind', 'find-kind', f.kind, KINDS)}${select('Size', 'find-minSize', f.minSize, SIZE)}${select('Age', 'find-age', f.age, AGE)}${select('Risk', 'find-risk', f.risk, RISKS)}
+      <div class="toolbar">${select('Kind', 'find-kind', f.kind, KINDS)}${select('File type', 'find-type', f.type, TYPES)}${select('Size', 'find-minSize', f.minSize, SIZE)}${select('Age', 'find-age', f.age, AGE)}${select('Risk', 'find-risk', f.risk, RISKS)}
         ${select('Found by', 'find-scanner', f.scanner, [['', 'Any source'], ...options(all, 'scanner').map((x) => [x, x])])}
         ${select('App', 'find-app', f.app, [['', 'Any app'], ...options(all, 'app').map((x) => [x, x])])}
         ${vols.length > 2 ? select('Disk', 'find-volume', f.volume, vols) : ''}

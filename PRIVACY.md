@@ -1,4 +1,4 @@
-# Mac Cleaner — privacy (v4.0.0)
+# Mac Cleaner — privacy (v4.1.0)
 
 Short version: Mac Cleaner runs entirely on your Mac. It reads file *sizes and
 dates*, not file *contents*, except where listed below. It sends nothing
@@ -13,6 +13,7 @@ about you or your files anywhere.
 | App bundles' `Info.plist` | Parsed for bundle id, name, version | Linking data folders to apps |
 | Small cleanup candidates | SHA-256 of Smart Scan items up to 1 MiB, computed during the scan and kept in memory | Cleanup re-checks it, so nothing that changed since the scan is moved |
 | Files of equal size in folders you check for duplicates | Content is hashed and compared, never kept | Finding identical files |
+| macOS protection status and start-up program files | macOS's own status tools; the program's name only, never its arguments | Privacy & Security screen |
 | Images (Duplicates / Similar photos) | Pixel data, only in folders you scan for duplicates | Finding duplicates |
 
 ## What it never reads
@@ -46,6 +47,10 @@ statistics are sent. You can turn automatic checks off in Settings → Updates.
 Only what you confirm in a cleanup, and only by **moving items to the
 Trash** (restorable from History or Finder). Protected items can't be selected. No
 administrator password is ever requested.
+
+If you switch on "Also check while MacBot is closed", MacBot adds one schedule
+file, `~/Library/LaunchAgents/dev.stackpicks.maccleanup.checks.plist`.
+Switching it off removes that file.
 
 System Maintenance has four tasks that remove data permanently, because it
 belongs to Homebrew, Docker or Xcode and can't go through the Trash. They are

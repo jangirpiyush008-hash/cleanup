@@ -18,6 +18,8 @@ commands.rs, commands_v4.rs        thin; checks the caller, loads the rules
    ├─ performance.rs, platform/    live readings from native interfaces
    ├─ maintenance.rs               fixed list of single tasks
    ├─ automation.rs                scheduled checks, read-only
+   ├─ background.rs                the same checks while the app is closed (launchd)
+   ├─ security.rs                  macOS protections and start-up programs, read-only
    └─ assistant.rs                 fixed questions answered from existing results
    │
 safety/authorize.rs                every refusal reason lives here
@@ -32,7 +34,8 @@ history.rs                         SQLite record, restore, settings, measurement
 2. The page sends back a session id and the ticked ids. Unknown ids are refused.
 3. Each item is checked again: location, your protection rules, owner app
    closed, unchanged since the scan, no links or other disks. Duplicates are
-   also compared byte for byte with a copy that stays.
+   also compared byte for byte with a copy that stays. A similar photo needs a
+   direct look-alike that isn't selected and hasn't changed since the scan.
 4. The intended move is written to history, then the item goes to the Trash.
 5. History records where it went. It says "put back" only after finding that
    exact file in the Trash with its original place free.
@@ -61,7 +64,7 @@ It is GPL-3.0; no code, path tables or text were copied.
 | Live system view | `status` | No | Yes |
 | Maintenance | `optimize` | No | Ten single tasks |
 | History | Log | Counts only | Per item, with restore |
-| Duplicates and similar photos | No | Report only | Duplicates can be cleaned; photos stay a report |
+| Duplicates and similar photos | No | Report only | Both can be cleaned; a copy or look-alike always stays |
 | Scheduled checks, assistant | No | No | Yes, read-only |
 | Slimming universal apps | `slim` | No | **Left out**: it edits signed apps |
 | Tasks needing `sudo`, Touch ID for `sudo` | Yes | No | **Left out**: MacBot never asks for administrator rights |
@@ -88,12 +91,15 @@ Linux, but the macOS-only parts have never run on a Mac.
 
 ## 4. Known limits
 
-- Reports from scheduled checks appear inside the app only, and checks run
-  only while it is open.
+- Checks while the app is closed need the app in an Applications folder. macOS
+  starts them once an hour; the switch is off by default.
+- macOS has no public way to ask which apps aren't responding or to list Login
+  Items, so MacBot says so instead of guessing.
+- `Cargo.toml` says Rust 1.77.2, but the locked Tauri packages need 1.94. That
+  was already so in 3.1.1; CI uses the current stable Rust.
 - "Last opened" comes from macOS and is missing for some apps. A missing date
   is shown as such, never as "unused".
 - App Store and ordinary apps are not checked for newer versions; only
   Homebrew is asked, when you press the button.
-- Similar photos can be compared and shown in Finder, not cleaned.
 - Growth needs two complete maps of the same kind.
 - Windows type-checks from the same code, but most v4 screens are for macOS.

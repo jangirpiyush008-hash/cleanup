@@ -13,7 +13,9 @@
 //                 size, mtime, content), size drift
 //   in use        the named app is running, or any program runs from, works
 //                 in, or has a file open below the path
-//   scope check   duplicates: a verified copy must remain
+//   scope check   duplicates: a verified copy must remain; similar photos:
+//                 an unchanged look-alike that isn't selected must remain
+//   place         the folder it is in can be changed (not a read-only disk)
 //   measure       allocated bytes right now, for the record
 //
 // "The safe outcome is to leave a file untouched": anything that can't be
@@ -25,7 +27,7 @@ use crate::safety::measure::{measure_tree, Measured};
 use crate::safety::process::ProcessSnapshot;
 use crate::safety::protected_paths::PathScope;
 use crate::safety::rules::ProtectionRules;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -39,6 +41,25 @@ pub enum CleanupScope {
     Uninstall { bundle: PathBuf },
     /// Duplicate review: item path → every path in its group.
     Duplicates { groups: HashMap<String, Vec<String>> },
+    /// Similar photos: item path → the photos that directly look like it.
+    /// Not the whole group: in a chain, the ends may look quite different.
+    SimilarPhotos { peers: HashMap<String, Vec<Peer>> },
+}
+
+/// A photo as it was when it was compared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    pub path: String,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    identity: Option<(u64, u64)>,
+}
+
+impl Peer {
+    pub fn capture(path: &str) -> Option<Self> {
+        let m = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
+        Some(Self { path: path.into(), size: m.len(), modified: m.modified().ok(), identity: crate::platform::trash::identity(Path::new(path)) })
+    }
 }
 
 impl CleanupScope {
@@ -47,6 +68,7 @@ impl CleanupScope {
             CleanupScope::Standard => "cleanup",
             CleanupScope::Uninstall { .. } => "uninstall",
             CleanupScope::Duplicates { .. } => "duplicates",
+            CleanupScope::SimilarPhotos { .. } => "similar-photos",
         }
     }
 
@@ -55,7 +77,7 @@ impl CleanupScope {
             CleanupScope::Standard => PathScope::Standard,
             CleanupScope::Uninstall { bundle } if Path::new(&item.path) == bundle => PathScope::AppBundle,
             CleanupScope::Uninstall { .. } => PathScope::Standard,
-            CleanupScope::Duplicates { .. } => PathScope::DuplicateCopy,
+            CleanupScope::Duplicates { .. } | CleanupScope::SimilarPhotos { .. } => PathScope::DuplicateCopy,
         }
     }
 }
@@ -66,6 +88,8 @@ pub struct Authorizer {
     procs: Mutex<ProcessSnapshot>,
     /// Tests pin a snapshot; the app always refreshes.
     refresh: bool,
+    /// Everything selected in this operation: none of it counts as "kept".
+    leaving: Mutex<HashSet<String>>,
 }
 
 #[derive(Debug)]
@@ -76,11 +100,15 @@ pub struct Authorized {
 
 impl Authorizer {
     pub fn new(rules: ProtectionRules, scope: CleanupScope) -> Self {
-        Self { rules, scope, procs: Mutex::new(ProcessSnapshot::take()), refresh: true }
+        Self { rules, scope, procs: Mutex::new(ProcessSnapshot::take()), refresh: true, leaving: Default::default() }
     }
 
     pub fn with_snapshot(rules: ProtectionRules, scope: CleanupScope, snap: ProcessSnapshot) -> Self {
-        Self { rules, scope, procs: Mutex::new(snap), refresh: false }
+        Self { rules, scope, procs: Mutex::new(snap), refresh: false, leaving: Default::default() }
+    }
+
+    pub fn selecting(&self, items: &[ScanItem]) {
+        *self.leaving.lock().unwrap_or_else(|p| p.into_inner()) = items.iter().map(|i| i.path.clone()).collect();
     }
 
     pub fn scope(&self) -> &CleanupScope {
@@ -134,16 +162,54 @@ impl Authorizer {
         }
         if let CleanupScope::Duplicates { groups } = &self.scope {
             let group = groups.get(&item.path).ok_or("This file is not part of a reviewed duplicate group.")?;
-            verified_twin(&canonical, group)?;
+            verified_twin(&canonical, &self.staying(group, |p| p))?;
         }
+        if let CleanupScope::SimilarPhotos { peers } = &self.scope {
+            let like = peers.get(&item.path).ok_or("This photo is not part of a reviewed group.")?;
+            let me = Peer::capture(&canonical.to_string_lossy());
+            // The kept photo must be the very file that was compared.
+            let kept = self.staying(like, |p| &p.path).into_iter().any(|p| {
+                let now = Peer::capture(&p.path);
+                now.as_ref() == Some(p) && now.as_ref().and_then(|n| n.identity).zip(me.as_ref().and_then(|m| m.identity)).map_or(cfg!(not(unix)), |(a, b)| a != b)
+            });
+            if !kept {
+                return Err("No unchanged similar photo would stay, so this one is kept.".into());
+            }
+        }
+        writable_place(&canonical)?;
         let measured = measure_tree(&canonical).map_err(|e| format!("Couldn't measure it right before moving: {}", e))?;
         Ok(Authorized { canonical, measured })
     }
 }
 
+impl Authorizer {
+    fn staying<'a, T>(&self, all: &'a [T], path: impl Fn(&T) -> &String) -> Vec<&'a T> {
+        let gone = self.leaving.lock().unwrap_or_else(|p| p.into_inner());
+        all.iter().filter(|x| !gone.contains(path(x))).collect()
+    }
+}
+
+/// Moving something changes the folder it is in, so that must be writable.
+/// Says why in plain words instead of letting the move fail half-way.
+#[cfg(unix)]
+fn writable_place(item: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = item.parent().ok_or("It has no folder.")?;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|_| "Unusable path.".to_string())?;
+    // SAFETY: a valid NUL-terminated path; access(2) only reads it.
+    if unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0 {
+        return Ok(());
+    }
+    Err(if std::io::Error::last_os_error().raw_os_error() == Some(libc::EROFS) { "This disk is read-only.".into() } else { "You don't have permission to move things out of this folder.".into() })
+}
+#[cfg(not(unix))]
+fn writable_place(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// Another file of the group must exist right now, be a different object
 /// on disk, and hold exactly the same bytes.
-fn verified_twin(item: &Path, group: &[String]) -> Result<PathBuf, String> {
+fn verified_twin(item: &Path, group: &[&String]) -> Result<PathBuf, String> {
     let me = crate::platform::trash::identity(item);
     for other in group {
         let o = Path::new(other);
@@ -260,14 +326,14 @@ mod tests {
         fs::write(&b, b"same").unwrap();
         fs::write(&c, b"diff").unwrap();
         let s = |p: &Path| p.to_string_lossy().into_owned();
-        assert_eq!(verified_twin(&a, &[s(&a), s(&b)]).unwrap(), b);
-        assert!(verified_twin(&a, &[s(&a), s(&c)]).is_err(), "different contents");
+        assert_eq!(verified_twin(&a, &[&s(&a), &s(&b)]).unwrap(), b);
+        assert!(verified_twin(&a, &[&s(&a), &s(&c)]).is_err(), "different contents");
         fs::remove_file(&b).unwrap();
-        assert!(verified_twin(&a, &[s(&a), s(&b)]).is_err(), "twin is gone");
+        assert!(verified_twin(&a, &[&s(&a), &s(&b)]).is_err(), "twin is gone");
         #[cfg(unix)]
         {
             fs::hard_link(&a, &b).unwrap();
-            assert!(verified_twin(&a, &[s(&a), s(&b)]).is_err(), "a hard link is not a copy");
+            assert!(verified_twin(&a, &[&s(&a), &s(&b)]).is_err(), "a hard link is not a copy");
         }
         fs::remove_dir_all(d).unwrap();
     }

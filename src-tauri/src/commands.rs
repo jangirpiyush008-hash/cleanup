@@ -844,18 +844,18 @@ pub async fn permission_open_settings(id: String) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("open").arg(url).spawn().map(|_| ())
 }
 #[cfg(target_os = "windows")]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     std::process::Command::new("cmd")
         .args(["/C", "start", "", url])
         .spawn()
         .map(|_| ())
 }
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn open_url(_url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(_url: &str) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "deep-link open not supported on this platform",

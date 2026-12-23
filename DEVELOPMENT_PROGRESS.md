@@ -4,6 +4,15 @@ Living document. Each phase appends here. Nothing is marked "done" without a tes
 
 ---
 
+## v4.1.0 (2026-12-23, branch `claude/macbot-v4-more`)
+
+- Added: Privacy & Security, similar-photo cleanup,
+  checks while the app is closed, drive health, file type search, and a clear
+  refusal on read-only disks (tested on a real read-only mount on Linux).
+- The macOS parts are type-checked only, like 4.0.0.
+
+---
+
 ## v4.0.0 — MacBot 4 (2026-12-23, branch `claude/macbot-v4`)
 
 - Backend: authorizer, transactional engine, history with restore, protection

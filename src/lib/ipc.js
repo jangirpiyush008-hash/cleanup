@@ -96,6 +96,11 @@ export const api = {
   maintenanceCatalog: () => invoke('maintenance_catalog'),
   // The id is sent twice: the backend refuses unless the confirmation names the same task.
   maintenanceRun: (id) => invoke('maintenance_run', { id, confirmed: id }),
+  similarReview: (threshold, root) => invoke('similar_review', { threshold, root: root || null }),
+  security: () => invoke('security_report'),
+  securityOpen: (id) => invoke('security_open_settings', { id }),
+  driveHealth: () => invoke('drive_health'),
+  setBackground: (on) => invoke('background_set', { on }),
   automation: () => invoke('automation_status'),
   saveAutomation: (settings) => invoke('automation_set', { settings }),
   automationSeen: () => invoke('automation_seen'),

@@ -31,9 +31,18 @@ export function dropMoved(S, key, movedIds) {
   if (set.key === 'scan') { if (S.report) S.report.items = items; } else if (S.sets[set.key]) S.sets[set.key].items = items;
 }
 
+/** Similar photos: may `id` be ticked while everything ticked still has a
+ *  look-alike that stays? `set.peers` lists direct look-alikes per item. */
+export function leavesNoPeer(set, id) {
+  const gone = new Set([...set.sel, id]);
+  const here = new Set(set.items.map((i) => i.id)); // moved ones no longer count
+  return [...gone].some((x) => !(set.peers?.[x] || []).some((p) => here.has(p) && !gone.has(p)));
+}
+
 /** Would ticking `path` select every copy of a duplicate group? The backend
  *  refuses that too; this keeps the page from offering it. */
 export function leavesNoCopy(set, group, path) {
   const ids = new Map(set.items.map((i) => [i.path, i.id]));
-  return group.files.every((f) => f.path === path || set.sel.has(ids.get(f.path)));
+  // A file that is no longer listed was moved, so it isn't a copy that stays.
+  return group.files.every((f) => f.path === path || !ids.has(f.path) || set.sel.has(ids.get(f.path)));
 }

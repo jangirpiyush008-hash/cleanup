@@ -7,7 +7,8 @@
 // timeout on everything.
 //
 // Tools marked `mutates` run only through `maintenance::run`, after an
-// explicit confirmation.
+// explicit confirmation. The two that switch MacBot's own schedule on and
+// off run only through `background::set`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,6 +26,13 @@ pub enum Tool {
     BrewCleanupPreview,
     AppSignature,
     AppLastUsed,
+    FileVaultStatus,
+    FirewallStatus,
+    GatekeeperStatus,
+    SipStatus,
+    SecurityUpdates,
+    StartupDiskInfo,
+    ScheduleStatus,
     // mutating
     QuickLookReset,
     DnsFlush,
@@ -34,6 +42,8 @@ pub enum Tool {
     DockerDanglingImagesPrune,
     SimctlDeleteUnavailable,
     BrewCleanup,
+    ScheduleLoad,
+    ScheduleUnload,
 }
 
 struct Spec {
@@ -46,10 +56,15 @@ struct Spec {
 const DOCKER: &[&str] = &["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "~/.docker/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker", "/usr/bin/docker"];
 const BREW: &[&str] = &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
 
+/// MacBot's own schedule file (background.rs).
+const SCHEDULE: &str = "~/Library/LaunchAgents/dev.stackpicks.maccleanup.checks.plist";
+
 pub const ALL: &[Tool] = &[
     Tool::DockerContext, Tool::DockerSystemDf, Tool::DockerContainers, Tool::DockerDanglingImages, Tool::SimctlDevices, Tool::BrewOutdated,
     Tool::BrewCleanupPreview, Tool::AppSignature, Tool::AppLastUsed, Tool::QuickLookReset, Tool::DnsFlush, Tool::FinderRestart, Tool::DockRestart,
     Tool::DockerBuildCachePrune, Tool::DockerDanglingImagesPrune, Tool::SimctlDeleteUnavailable, Tool::BrewCleanup,
+    Tool::FileVaultStatus, Tool::FirewallStatus, Tool::GatekeeperStatus, Tool::SipStatus, Tool::SecurityUpdates, Tool::StartupDiskInfo,
+    Tool::ScheduleStatus, Tool::ScheduleLoad, Tool::ScheduleUnload,
 ];
 
 fn spec(t: Tool) -> Spec {
@@ -64,6 +79,15 @@ fn spec(t: Tool) -> Spec {
         Tool::BrewCleanupPreview => s(BREW, &["cleanup", "--dry-run"], false, 60),
         Tool::AppSignature => s(&["/usr/bin/codesign"], &["-dv", "--verbose=2"], false, 10),
         Tool::AppLastUsed => s(&["/usr/bin/mdls"], &["-raw", "-name", "kMDItemLastUsedDate"], false, 10),
+        Tool::FileVaultStatus => s(&["/usr/bin/fdesetup"], &["status"], false, 10),
+        Tool::FirewallStatus => s(&["/usr/libexec/ApplicationFirewall/socketfilterfw"], &["--getglobalstate"], false, 10),
+        Tool::GatekeeperStatus => s(&["/usr/sbin/spctl"], &["--status"], false, 10),
+        Tool::SipStatus => s(&["/usr/bin/csrutil"], &["status"], false, 10),
+        Tool::SecurityUpdates => s(&["/usr/bin/defaults"], &["read", "/Library/Preferences/com.apple.SoftwareUpdate", "CriticalUpdateInstall"], false, 10),
+        Tool::StartupDiskInfo => s(&["/usr/sbin/diskutil"], &["info", "-plist", "/"], false, 20),
+        Tool::ScheduleStatus => s(&["/bin/launchctl"], &["list", "dev.stackpicks.maccleanup.checks"], false, 10),
+        Tool::ScheduleLoad => s(&["/bin/launchctl"], &["load", "-w", SCHEDULE], true, 10),
+        Tool::ScheduleUnload => s(&["/bin/launchctl"], &["unload", "-w", SCHEDULE], true, 10),
         Tool::QuickLookReset => s(&["/usr/bin/qlmanage"], &["-r", "cache"], true, 20),
         Tool::DnsFlush => s(&["/usr/bin/dscacheutil"], &["-flushcache"], true, 10),
         Tool::FinderRestart => s(&["/usr/bin/killall"], &["Finder"], true, 10),
@@ -102,7 +126,8 @@ pub fn read(t: Tool, paths: &[&Path]) -> Result<Output, String> {
     start(t, paths)
 }
 
-/// Run a mutating tool. Only `maintenance::run` calls this.
+/// Run a mutating tool. Only `maintenance::run` and
+/// `background::set` call this.
 pub(crate) fn mutate(t: Tool) -> Result<Output, String> {
     start(t, &[])
 }
@@ -111,7 +136,10 @@ fn start(t: Tool, paths: &[&Path]) -> Result<Output, String> {
     let sp = spec(t);
     let prog = locate(t).ok_or("Not installed.")?;
     let mut cmd = Command::new(prog);
-    cmd.args(sp.args);
+    cmd.args(sp.args.iter().map(|a| match a.strip_prefix("~/") {
+        Some(rest) => crate::platform::home().join(rest).into_os_string(),
+        None => a.into(),
+    }));
     if !paths.is_empty() {
         if !matches!(t, Tool::AppSignature | Tool::AppLastUsed) {
             return Err("This tool takes no path.".into());

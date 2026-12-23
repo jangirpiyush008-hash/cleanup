@@ -248,6 +248,57 @@ pub fn duplicate_set(r: &DuplicateReport, rules: &ProtectionRules) -> CandidateS
     set
 }
 
+#[derive(Serialize)]
+pub struct SimilarReview {
+    pub report: NearDuplicateReport,
+    pub set: SetView,
+    /// item id → ids of the photos that directly look like it.
+    pub peers: HashMap<String, Vec<String>>,
+}
+
+/// Similar photos as a list to choose from. Nothing is preselected, and a
+/// photo can go only while one that looks like it stays unchanged.
+#[tauri::command]
+pub async fn similar_review(state: State<'_, SessionState>, cache: State<'_, Cache>, history: State<'_, HistoryState>, threshold: Option<u32>, root: Option<String>) -> Result<SimilarReview, String> {
+    use crate::scanners::near_duplicates::{build, build_with, NearOptions, NearRoot, DEFAULT_THRESHOLD};
+    let rules = load_rules(&history)?;
+    let root = report_root(root.as_deref())?;
+    let (report, (set, peers)) = run_report(&state, "near", move |cancel| {
+        let ctx = report_ctx(cancel);
+        let r = match root {
+            None => build(&ctx, threshold),
+            Some((label, path)) => build_with(&ctx, &[NearRoot { label, path }], &NearOptions { threshold: threshold.unwrap_or(DEFAULT_THRESHOLD).min(16), ..Default::default() }),
+        };
+        let s = similar_set(&r, &rules);
+        (r, s)
+    })
+    .await?;
+    cache.allow_previews(report.groups.iter().flat_map(|g| g.files.iter().map(|f| f.path.clone())));
+    Ok(SimilarReview { report, set: keep(&state, set), peers })
+}
+
+pub fn similar_set(r: &NearDuplicateReport, rules: &ProtectionRules) -> (CandidateSet, HashMap<String, Vec<String>>) {
+    use crate::safety::authorize::Peer;
+    use crate::scanners::near_duplicates::alike;
+    let (mut peers, mut ids, mut items) = (HashMap::new(), HashMap::new(), Vec::new());
+    for g in &r.groups {
+        let now: HashMap<&str, Peer> = g.files.iter().filter_map(|f| Some((f.path.as_str(), Peer::capture(&f.path)?))).collect();
+        for f in &g.files {
+            let like: Vec<Peer> = g.files.iter().filter(|o| o.path != f.path && alike(f, o, r.threshold)).filter_map(|o| now.get(o.path.as_str()).cloned()).collect();
+            peers.insert(f.path.clone(), like);
+            let name = Path::new(&f.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut i = ScanItem::new(f.path.clone(), f.size_bytes, name, Category::Duplicate, RiskLevel::Review, "Looks like another photo, but is not the same file. Compare them before you choose.", "Goes to the Trash. You can put it back from History.", None);
+            i.scanner = "Similar photos".into();
+            ids.insert(f.path.clone(), i.id.clone());
+            items.push(i);
+        }
+    }
+    let by_id = peers.iter().filter_map(|(p, l)| Some((ids.get(p)?.clone(), l.iter().filter_map(|x| ids.get(&x.path).cloned()).collect()))).collect();
+    let mut set = CandidateSet { session_id: uuid::Uuid::new_v4().to_string(), scope: CleanupScope::SimilarPhotos { peers }, title: "Similar photos".into(), items };
+    crate::engine::prepare(&mut set, rules, true);
+    (set, by_id)
+}
+
 /// A small preview of one image from the duplicate results. Raw JPEG bytes.
 #[tauri::command]
 pub async fn image_preview(cache: State<'_, Cache>, path: String) -> Result<tauri::ipc::Response, String> {
@@ -312,6 +363,30 @@ pub async fn performance_sample(app: tauri::AppHandle) -> Result<performance::Sa
 }
 
 #[tauri::command]
+pub async fn drive_health() -> Result<Option<crate::security::DriveHealth>, String> {
+    blocking(crate::security::drive_health).await
+}
+
+#[tauri::command]
+pub async fn security_report() -> Result<crate::security::SecurityReport, String> {
+    blocking(crate::security::report).await
+}
+
+#[tauri::command]
+pub async fn security_open_settings(id: String) -> Result<(), String> {
+    let link = crate::security::settings_link(&id).ok_or("Unknown settings page.")?;
+    crate::commands::open_url(link).map_err(|e| format!("Could not open settings: {}", e))
+}
+
+/// Switch the checks that run while MacBot is closed on or off.
+#[tauri::command]
+pub async fn background_set(window: tauri::WebviewWindow, history: State<'_, HistoryState>, on: bool) -> Result<AutomationView, String> {
+    require_main_window(&window)?;
+    blocking(move || crate::background::set(&crate::platform::home(), on)).await??;
+    automation_status(history).await
+}
+
+#[tauri::command]
 pub async fn maintenance_catalog(app: tauri::AppHandle) -> Result<Vec<maintenance::Task>, String> {
     blocking(move || maintenance::catalog(&app.state::<HistoryState>())).await
 }
@@ -332,12 +407,13 @@ pub struct AutomationView {
     pub settings: automation::Automation,
     pub tasks: Vec<automation::TaskStatus>,
     pub notices: Vec<Notice>,
+    pub background: crate::background::Status,
 }
 
 #[tauri::command]
 pub async fn automation_status(history: State<'_, HistoryState>) -> Result<AutomationView, String> {
     let (settings, runs) = automation::read(&history)?;
-    Ok(AutomationView { tasks: automation::status(&settings, &runs), notices: history.with(|h| e2s(h.notices(50)))?, settings })
+    Ok(AutomationView { tasks: automation::status(&settings, &runs), notices: history.with(|h| e2s(h.notices(50)))?, settings, background: crate::background::status(&crate::platform::home()) })
 }
 
 #[tauri::command]

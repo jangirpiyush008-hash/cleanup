@@ -18,7 +18,8 @@ import * as intelV from './views/intel.js';
 import * as manage from './views/manage.js';
 import * as liveV from './views/live.js';
 import * as records from './views/records.js';
-import { active, getSet, selected, canSelect, putSet, dropMoved, leavesNoCopy } from './lib/sets.js';
+import { privacy } from './views/privacy.js';
+import { active, getSet, selected, canSelect, putSet, dropMoved, leavesNoCopy, leavesNoPeer } from './lib/sets.js';
 import { collect, filter } from './lib/search.js';
 import { createRobotHost } from './lib/robot-host.js';
 import * as sfx from './lib/sfx.js';
@@ -79,7 +80,7 @@ const S = {
   sets: {},
   flow: 'scan',
   resFilter: { q: '', risk: '', scanner: '', minSize: 0, age: 0 },
-  find: { q: '', kind: 'all', minSize: 0, age: 0, risk: '', scanner: '', app: '', volume: '', sort: 'size' },
+  find: { q: '', kind: 'all', minSize: 0, age: 0, risk: '', scanner: '', app: '', volume: '', type: '', sort: 'size' },
   intelFind: { q: '', type: '', sort: 'size' },
   appOpts: { q: '', filter: 'all', sort: 'size' },
   dupShown: 40,
@@ -126,6 +127,7 @@ const VIEWS = {
   growth: records.growth,
   search: records.searchView,
   permissions: sys.permissions,
+  privacy,
   coverage: sys.coverage,
   history: records.history,
   settings: sys.settings,
@@ -248,6 +250,8 @@ const LOADERS = {
   browsers: ['browsers', () => api.browsers()],
   media: ['media', () => api.media(S.mediaRoot)],
   permissions: ['permissions', () => api.permissions()],
+  privacy: ['security', () => api.security()],
+  performance: ['drive', () => api.driveHealth()],
   drives: ['volumes', () => api.volumes()],
 };
 function onEnter(route) {
@@ -275,7 +279,7 @@ function onEnter(route) {
 // companion mode); when the real result lands it settles back down.
 // Phase 13: every report runs as a named backend task, so the loading card
 // can stop it (cancel_task) and "Try again" re-runs exactly the same call.
-const QUIET_LOADS = new Set(['permissions', 'volumes', 'status', 'automation', 'settings', 'histSessions', 'histTotals', 'histItems', 'growth', 'signature', 'maintenance']);
+const QUIET_LOADS = new Set(['permissions', 'security', 'drive', 'volumes', 'status', 'automation', 'settings', 'histSessions', 'histTotals', 'histItems', 'growth', 'signature', 'maintenance']);
 const STOPPABLE = new Set(['apps', 'whatsapp', 'messaging', 'browsers', 'media', 'duplicates', 'near', 'storage']);
 // Slots whose backend task has another name.
 const TASK_NAME = { appList: 'apps', uninstall: 'uninstall', devUsage: 'developer', artifacts: 'artifacts' };
@@ -334,7 +338,7 @@ function onDuplicates(d) {
   if ((d.report || d).groups?.length && S.route === 'duplicates') robot.react('duplicates');
 }
 function loadDuplicates() { const root = S.dupRoot; S.dupShown = 40; delete S.sets.dup; load('duplicates', () => api.duplicateReview(null, root), (d) => { putSet(S, 'dup', d.set, 'duplicates'); onDuplicates(d); }); }
-function loadNear() { const root = S.dupRoot, level = S.nearLevel; load('near', () => api.nearDuplicates(level, root), onDuplicates); }
+function loadNear() { const root = S.dupRoot, level = S.nearLevel; S.dupShown = 40; delete S.sets.near; load('near', () => api.similarReview(level, root), (d) => { putSet(S, 'near', d.set, 'duplicates', { peers: d.peers }); onDuplicates(d); }); }
 
 // ─── v4 loads ─────────────────────────────────────────────────────
 function loadDev(force) {
@@ -670,6 +674,11 @@ const ACTIONS = {
   'chat-act': (d) => { const m = S.chat[d.n]; return chatAction(m, m.a.actions[d.k]); },
   'chat-clear': () => { S.chat = []; render(); },
   'auto-toggle': (d, el) => saveAutomation((c) => { c[d.k] = el.checked; }),
+  'background-toggle': async (d, el) => {
+    try { S.data.automation = { status: 'ready', key: 'automation', data: await api.setBackground(el.checked) }; } catch (e) { toast(String(e?.message || e), 'error'); }
+    render();
+  },
+  'security-open': (d) => api.securityOpen(d.id).catch((e) => toast(String(e), 'error')),
   'auto-set': (d) => saveAutomation((c) => { c[d.k] = Number(d.v); }),
   'hist-tab': (d) => { S.histTab = d.v; loadHistory(); render(); },
   'hist-open': (d) => {
@@ -739,6 +748,7 @@ const ACTIONS = {
     if (el.checked && item && canSelect(item)) {
       const g = d.set === 'dup' && S.data.duplicates?.data?.report.groups.find((x) => x.files.some((f) => f.path === item.path));
       if (g && leavesNoCopy(set, g, item.path)) toast('One copy always stays.');
+      else if (d.set === 'near' && leavesNoPeer(set, d.id)) toast('A photo that looks like this one has to stay.');
       else set.sel.add(d.id);
     } else set.sel.delete(d.id);
     sfx.play('tick');
