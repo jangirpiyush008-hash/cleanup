@@ -24,18 +24,18 @@ COPY landing ./landing
 # cannot invalidate that layer (empty commits don't change Dockerfile
 # text), so a stale build can keep serving the fallback forever. Bumping
 # this value together with the release version guarantees a fresh curl.
-ARG RELEASE_TAG=v3.1.1
+ARG RELEASE_TAG=v4.0.0
 
 # Mac: the newest release first. Until that DMG is uploaded to its GitHub
 # release, the previous one is bundled instead so the site never loses its
 # download. The page reads the version from the file name and only drops
 # its "coming soon" banner once a 3.x installer is actually served.
-ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v3.1.1/MacCleanup-3.1.1-universal.dmg
+ARG MAC_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v4.0.0/MacCleanup-4.0.0-universal.dmg
 ARG MAC_FALLBACK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v3.0.2/MacCleanup-3.0.2-universal.dmg
 ARG WIN_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-x64-setup.exe
 ARG APK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-universal.apk
 
-RUN echo "release-tag-key: v3.1.1-run49904949765" && mkdir -p landing/downloads && \
+RUN echo "release-tag-key: v4.0.0" && mkdir -p landing/downloads && \
     ( curl -fsSL "$MAC_URL" -o "landing/downloads/$(basename "$MAC_URL")" && echo "✓ Mac" ) || \
     ( rm -f "landing/downloads/$(basename "$MAC_URL")"; \
       curl -fsSL "$MAC_FALLBACK_URL" -o "landing/downloads/$(basename "$MAC_FALLBACK_URL")" && echo "✓ Mac (fallback: previous release)" ) || \
