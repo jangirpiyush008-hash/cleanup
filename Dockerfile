@@ -35,7 +35,7 @@ ARG MAC_FALLBACK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/do
 ARG WIN_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-x64-setup.exe
 ARG APK_URL=https://github.com/jangirpiyush008-hash/cleanup/releases/download/v0.2.0/MacCleanup-v0.2.0-universal.apk
 
-RUN echo "release-tag-key: v4.1.1-fix" && mkdir -p landing/downloads && \
+RUN echo "release-tag-key: v4.1.1-mac13" && mkdir -p landing/downloads && \
     ( curl -fsSL "$MAC_URL" -o "landing/downloads/$(basename "$MAC_URL")" && echo "✓ Mac" ) || \
     ( rm -f "landing/downloads/$(basename "$MAC_URL")"; \
       curl -fsSL "$MAC_FALLBACK_URL" -o "landing/downloads/$(basename "$MAC_FALLBACK_URL")" && echo "✓ Mac (fallback: previous release)" ) || \

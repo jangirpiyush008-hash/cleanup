@@ -60,12 +60,20 @@ jobs:
   dmg:
     needs: check
     if: needs.check.outputs.need == 'true'
-    # macos-14 was retired by GitHub Actions in late 2026 —
-    # the `check` job survived (ubuntu-latest) but `dmg` got
-    # "The configuration 'macos-14-arm64-us-default' is not supported".
-    # macos-15 is the current stable runner with Xcode 16 and the
-    # universal-binary toolchain the Tauri build needs.
-    runs-on: macos-15
+    # Runner choice note:
+    #  - macos-14 was retired by GitHub Actions in late 2026.
+    #  - macos-15 (arm64) is the current stable runner, but on
+    #    2026-12-23/24 it was repeatedly capacity-constrained with
+    #    "The job was not acquired by Runner of type hosted" + the
+    #    official notice "Due to capacity constraints, jobs targeting
+    #    macOS arm64 runners may experience longer queue times".
+    #    Jobs got auto-cancelled after 15 min queued.
+    #  - macos-13 is Intel, a different capacity pool, more reliable
+    #    right now. The universal-binary build cross-compiles the
+    #    arm64 slice via rustup target, so output DMG is identical.
+    #    Build takes ~5 min longer. Revert to macos-15 once GitHub
+    #    announces arm64 capacity restored.
+    runs-on: macos-13
     timeout-minutes: 60
     # v3.0.2 fix: job-level env so step-level `if: env.* != ''` conditions
     # evaluate correctly. With env defined at the step level, the `if` is
