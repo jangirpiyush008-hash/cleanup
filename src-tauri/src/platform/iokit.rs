@@ -35,14 +35,23 @@ const SINT64: isize = 4;
 struct Cf(Ref);
 impl Drop for Cf {
     fn drop(&mut self) {
-        unsafe { CFRelease(self.0) }
+        // v4.1.1: nil-check before release. Observed on macOS 27 beta:
+        // IOKit property / iterator calls could leave a wrapper pointing at
+        // NULL, and `CFRelease(NULL)` is a hard crash (`*** CFRelease()
+        // called with NULL ***`). Belt-and-braces: every constructor already
+        // checks, this is the last line of defence on the drop path.
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) }
+        }
     }
 }
 struct Service(Port);
 impl Drop for Service {
     fn drop(&mut self) {
-        unsafe {
-            IOObjectRelease(self.0);
+        if self.0 != 0 {
+            unsafe {
+                IOObjectRelease(self.0);
+            }
         }
     }
 }
