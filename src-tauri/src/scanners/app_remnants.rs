@@ -13,7 +13,8 @@
 //   - it is at least 1 MB.
 // Even then it is **Review**, never Safe: the app may live somewhere Mac
 // Cleaner doesn't look. Containers and Group Containers are never offered
-// (macOS protects them and they can hold documents).
+// (macOS protects them and they can hold documents); v4 lists orphaned ones
+// as Protected so they are at least visible.
 
 use crate::discovery::attribution::{self, AppIndex, Attribution};
 use crate::models::{Category, RiskLevel, ScanItem};
@@ -30,7 +31,9 @@ const KINDS: &[(&str, &str)] = &[
     ("Library/Saved Application State", "saved window state"),
     ("Library/HTTPStorages", "web storage"),
     ("Library/WebKit", "web data"),
+    ("Library/Containers", CONTAINER),
 ];
+const CONTAINER: &str = "sandbox container";
 const MIN_BYTES: u64 = 1024 * 1024;
 const QUIET_DAYS: i64 = 30;
 
@@ -103,7 +106,20 @@ pub fn find(ctx: &ScanContext, home: &Path, index: &AppIndex, running: &[String]
             if size < MIN_BYTES {
                 continue;
             }
-            let category = if *what == "cache" { Category::ApplicationCache } else { Category::Other };
+            if *what == CONTAINER {
+                items.push(ScanItem::new(
+                    p.to_string_lossy().into_owned(),
+                    size,
+                    format!("{} ({}, app not installed)", name, what),
+                    Category::AppLeftover,
+                    RiskLevel::Protected,
+                    "No installed app uses this container. It can still hold documents you made in that app, and macOS guards it, so MacBot only shows it. Open it in Finder to look inside.",
+                    "MacBot does not remove containers.",
+                    None,
+                ));
+                continue;
+            }
+            let category = if *what == "cache" { Category::ApplicationCache } else { Category::AppLeftover };
             items.push(ScanItem::new(
                 p.to_string_lossy().into_owned(),
                 size,

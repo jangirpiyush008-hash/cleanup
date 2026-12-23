@@ -1,0 +1,80 @@
+# Tests every push to a working branch and every pull request on real Macs
+# (Apple silicon and Intel), Linux and Windows. Publishes nothing: releases
+# come only from release-mac.yml on main.
+
+name: CI
+
+on:
+  push:
+    branches: ['claude/**', 'dev/**']
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: 'macOS, Apple silicon' }
+          - { os: macos-15-intel, name: 'macOS, Intel' }
+          - { os: ubuntu-22.04, name: Linux }
+          - { os: windows-latest, name: Windows }
+    name: Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: './src-tauri -> target' }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked -- --nocapture
+      - name: Real Trash test (macOS)
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --test e2e -- --ignored --nocapture
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm run brand:check
+      - run: npm test
+
+  app:
+    name: Build and open the app
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-darwin,x86_64-apple-darwin' }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: './src-tauri -> target', key: app }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci
+      - name: Build (universal, ad-hoc signed, no updater files)
+        env: { APPLE_SIGNING_IDENTITY: '-' }
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Check the bundle, open it, and see it stay open
+        run: bash scripts/smoke-mac.sh src-tauri/target/universal-apple-darwin/release/bundle/macos
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke, path: smoke, if-no-files-found: ignore }

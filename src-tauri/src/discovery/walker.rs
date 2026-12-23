@@ -353,6 +353,7 @@ pub struct Walker<'a> {
     pub live: &'a Live,
     pub cls: &'a Classifier,
     pub cfg: WalkConfig,
+    types: Vec<(AtomicU64, AtomicU64)>,
     pub cats: Vec<CatAcc>,
     seen_dirs: Vec<Mutex<HashSet<u64>>>,
     links: Vec<Mutex<HashSet<u64>>>,
@@ -373,6 +374,8 @@ pub struct WalkOutput {
     pub hidden: Vec<HiddenItem>,
     pub denied: Vec<LocationCoverage>,
     pub cats: Vec<CatAcc>,
+    /// (allocated, files) per `classify::FILE_KINDS` entry.
+    pub types: Vec<(u64, u64)>,
 }
 
 fn new_shards() -> Vec<Mutex<HashSet<u64>>> {
@@ -392,6 +395,7 @@ impl<'a> Walker<'a> {
             live,
             cls,
             cfg,
+            types: super::classify::FILE_KINDS.iter().map(|_| Default::default()).collect(),
             cats: StorageCategory::ALL.iter().map(|_| CatAcc::default()).collect(),
             seen_dirs: new_shards(),
             links: new_shards(),
@@ -774,6 +778,9 @@ impl<'a> Walker<'a> {
         acc.logical.fetch_add(st.logical, Ordering::Relaxed);
         acc.allocated.fetch_add(st.allocated, Ordering::Relaxed);
         acc.files.fetch_add(1, Ordering::Relaxed);
+        let ty = &self.types[super::classify::file_kind(name)];
+        ty.0.fetch_add(st.allocated, Ordering::Relaxed);
+        ty.1.fetch_add(1, Ordering::Relaxed);
         acc.by_safety[safety_index(safety)].fetch_add(st.allocated, Ordering::Relaxed);
         self.live.files.fetch_add(1, Ordering::Relaxed);
         self.live.logical.fetch_add(st.logical, Ordering::Relaxed);
@@ -833,6 +840,7 @@ impl<'a> Walker<'a> {
             hidden: self.hidden.into_sorted(),
             denied: self.denied.into_inner().unwrap_or_default(),
             cats: self.cats,
+            types: self.types.iter().map(|t| (t.0.load(Ordering::Relaxed), t.1.load(Ordering::Relaxed))).collect(),
         }
     }
 }

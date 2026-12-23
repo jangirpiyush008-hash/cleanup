@@ -128,6 +128,7 @@ fn task_registry_cancels_by_name() {
 #[cfg(target_os = "linux")]
 #[test]
 fn quick_scan_dry_run_and_trash_in_sandboxed_home() {
+    let _home = HOME.lock().unwrap_or_else(|p| p.into_inner());
     let home = sandbox("home");
     std::env::set_var("HOME", &home);
     std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
@@ -193,4 +194,121 @@ fn quick_scan_dry_run_and_trash_in_sandboxed_home() {
     assert!(paths.iter().any(|p| p.ends_with("Downloads/a.bin")), "{:?}", paths);
     assert!(!paths.iter().any(|p| p.contains("/.ssh/")), "credential folder was read: {:?}", paths);
     let _ = fs::remove_dir_all(&home);
+}
+
+/// Tests that point HOME at a sandbox take turns.
+#[cfg(target_os = "linux")]
+static HOME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// ─── v4 ───────────────────────────────────────────────────────────
+
+/// A repeated id (or two rows for one path) must neither overflow nor clean
+/// something twice.
+#[test]
+fn repeated_ids_resolve_to_one_item() {
+    use maccleanup_lib::commands::SessionState;
+    use maccleanup_lib::engine::CandidateSet;
+    use maccleanup_lib::models::{Category, ScanItem};
+    let it = ScanItem::new("/x/y".into(), 1, "y", Category::Temp, RiskLevel::SafeToClean, "", "", None);
+    let st = SessionState::default();
+    st.keep_set(CandidateSet { session_id: "s".into(), items: vec![it.clone(), it.clone()], ..Default::default() });
+    let req = CleanupRequest { session_id: "s".into(), item_ids: vec![it.id.clone(), it.id.clone()] };
+    assert_eq!(st.resolve(&req).unwrap().items.len(), 1);
+    // An older list is dropped once newer ones push it out, and then refused.
+    for i in 0..8 {
+        st.keep_set(CandidateSet { session_id: format!("n{}", i), ..Default::default() });
+    }
+    assert!(st.resolve(&req).is_err());
+}
+
+/// Duplicate review from the finder to the Trash: all copies refused, one
+/// copy goes, and a copy whose twin changed meanwhile stays.
+#[cfg(target_os = "linux")]
+#[test]
+fn duplicate_review_keeps_a_verified_copy() {
+    use maccleanup_lib::commands_v4::duplicate_set;
+    use maccleanup_lib::engine::{run, Mover};
+    use maccleanup_lib::history::{History, HistoryState};
+    use maccleanup_lib::models::DeletionOutcome;
+    use maccleanup_lib::safety::{authorize::Authorizer, process::ProcessSnapshot};
+    use maccleanup_lib::scanners::duplicates::{build_with, DupOptions, DupRoot};
+    struct Folder(PathBuf);
+    impl Mover for Folder {
+        fn move_to_trash(&self, p: &Path) -> Result<Option<PathBuf>, String> {
+            let to = self.0.join(p.file_name().unwrap());
+            fs::rename(p, &to).map_err(|e| e.to_string())?;
+            Ok(Some(to))
+        }
+    }
+    // Only files under the home folder qualify, so this has its own home.
+    let _home = HOME.lock().unwrap_or_else(|p| p.into_inner());
+    let base = sandbox("dup-home");
+    std::env::set_var("HOME", &base);
+    let docs = base.join("Docs");
+    fs::create_dir_all(base.join("trash")).unwrap();
+    for (f, c) in [("a.bin", 1u8), ("a copy.bin", 1), ("b.bin", 2), ("b copy.bin", 2)] {
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join(f), vec![c; 200_000]).unwrap();
+    }
+    let c = ctx(ScanMode::Deep, None);
+    let r = build_with(&c, &[DupRoot { label: "t".into(), path: docs.clone() }], &DupOptions { min_size: 1000, ..Default::default() });
+    let set = duplicate_set(&r, &Default::default());
+    assert_eq!(set.items.len(), 4);
+    assert!(set.items.iter().all(|i| i.eligible), "{:?}", set.items.iter().map(|i| &i.skip_reason).collect::<Vec<_>>());
+    let hist = HistoryState { store: std::sync::Mutex::new(Some(History::in_memory().unwrap())), error: None };
+    let auth = Authorizer::with_snapshot(Default::default(), set.scope.clone(), ProcessSnapshot::empty());
+    let go = |items| run(items, "dups", &auth, &hist, &Folder(base.join("trash")), &mut |_| {});
+    let get = |n: &str| set.items.iter().find(|i| i.path.ends_with(n)).unwrap().clone();
+
+    assert!(go(set.items.clone()).is_err(), "every copy selected");
+    // b's twin changes after the scan: no verified copy is left.
+    fs::write(docs.join("b.bin"), vec![3u8; 200_000]).unwrap();
+    let out = go(vec![get("/a copy.bin"), get("/b copy.bin")]).unwrap();
+    let ok: Vec<bool> = out.results.iter().map(|r| matches!(r.outcome, DeletionOutcome::MovedToTrash)).collect();
+    assert_eq!(ok, [true, false], "{:?}", out.results.iter().map(|r| &r.outcome).collect::<Vec<_>>());
+    assert!(docs.join("a.bin").exists() && !docs.join("a copy.bin").exists() && docs.join("b copy.bin").exists());
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// Real macOS: a throwaway app in ~/Applications with its data, planned,
+/// uninstalled into the real Trash, found there, and put back.
+/// Run by CI with `--ignored`; it creates and removes only its own files.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "uses the real Trash; run in CI"]
+fn macos_uninstall_and_restore_a_fixture_app() {
+    use maccleanup_lib::app_manager::uninstall_plan;
+    use maccleanup_lib::engine::{run, SystemTrash};
+    use maccleanup_lib::history::{History, HistoryState, Recovery};
+    use maccleanup_lib::safety::authorize::Authorizer;
+    let home = maccleanup_lib::platform::home();
+    let tag = uuid_like().replace('-', "");
+    let (name, id) = (format!("MBFixture{}", tag), format!("dev.macbot.fixture{}", tag));
+    let app = home.join("Applications").join(format!("{}.app", name));
+    let caches = home.join("Library/Caches").join(&id);
+    let pref = home.join("Library/Preferences").join(format!("{}.plist", id));
+    fs::create_dir_all(app.join("Contents")).unwrap();
+    fs::write(app.join("Contents/Info.plist"), format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{}</string><key>CFBundleName</key><string>{}</string></dict></plist>", id, name)).unwrap();
+    fs::create_dir_all(&caches).unwrap();
+    fs::write(caches.join("blob"), vec![1u8; 50_000]).unwrap();
+    fs::write(&pref, b"x").unwrap();
+
+    let set = uninstall_plan(&app, &Default::default(), &[]).unwrap();
+    let paths: Vec<_> = set.items.iter().map(|i| (i.path.clone(), i.eligible, i.skip_reason.clone())).collect();
+    println!("plan: {:#?}", paths);
+    assert_eq!(set.items.iter().filter(|i| i.eligible).count(), 3);
+    let hist = HistoryState { store: std::sync::Mutex::new(Some(History::in_memory().unwrap())), error: None };
+    let auth = Authorizer::new(Default::default(), set.scope.clone());
+    let out = run(set.items, &set.title, &auth, &hist, &SystemTrash, &mut |r| println!("{} {:?}", r.item.path, r.outcome)).unwrap();
+    assert!(!app.exists() && !caches.exists() && !pref.exists());
+    let items = hist.with(|h| h.items(&out.operation_id).map_err(|e| e.to_string())).unwrap();
+    for i in &items {
+        println!("{} -> {:?} {:?}", i.path, i.trash_path, i.recovery);
+        assert_eq!(i.recovery, Recovery::Restorable);
+        hist.with(|h| h.restore(i.id)).unwrap();
+    }
+    assert!(app.join("Contents/Info.plist").exists() && caches.join("blob").exists() && pref.exists());
+    fs::remove_dir_all(app).unwrap();
+    fs::remove_dir_all(caches).unwrap();
+    fs::remove_file(pref).unwrap();
 }

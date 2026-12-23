@@ -26,20 +26,32 @@ impl Scanner for LogsScanner {
             return ScanOutcome { items, errors };
         }
 
-        match ctx.measured_size(&logs_root) {
-            Ok(size) if size >= 100 * 1024 * 1024 => {
-                items.push(ScanItem::new(
-                    logs_root.to_string_lossy().into_owned(),
-                    size,
-                    "Application logs",
-                    Category::Logs,
-                    RiskLevel::SafeToClean,
-                    "Diagnostic logs written by apps. Safe to remove; apps recreate them as needed.",
-                    "Moved to Trash. Apps write new logs as they run.",
-                    None,
-                ));
+        // v4: one row per app, never the Logs folder itself, and never
+        // DiagnosticReports (macOS stops saving crash reports without it;
+        // old reports have their own scanner).
+        match std::fs::read_dir(&logs_root) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    if ctx.is_cancelled() { break; }
+                    let path = e.path();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || name == "DiagnosticReports" { continue; }
+                    let Ok(ft) = e.file_type() else { continue };
+                    if ft.is_symlink() { continue; }
+                    let Ok(size) = ctx.measured_size(&path) else { ctx.note_skipped_other(); continue };
+                    if size < 5 * 1024 * 1024 { continue; }
+                    items.push(ScanItem::new(
+                        path.to_string_lossy().into_owned(),
+                        size,
+                        format!("Logs: {}", name),
+                        Category::Logs,
+                        RiskLevel::SafeToClean,
+                        "Diagnostic text an app wrote about itself. Only useful while you are looking into a problem.",
+                        "Moved to Trash. The app writes new logs as it runs.",
+                        None,
+                    ));
+                }
             }
-            Ok(_) => {}
             Err(e) => errors.push(ScanError {
                 scanner: "Application logs".into(),
                 path: logs_root.to_string_lossy().into_owned(),

@@ -38,6 +38,8 @@ pub struct ScanContext {
     pub custom_root: Option<PathBuf>,
     /// Phase 9: minimum size for `LargeFilesScanner`.
     pub large_file_threshold: u64,
+    /// v4: the user's protection rules, applied while listing.
+    pub rules: Arc<crate::safety::rules::ProtectionRules>,
     pub cancel: Arc<AtomicBool>,
     pub coverage: Arc<ScanCoverage>,
     size_cache: Arc<Mutex<HashMap<PathBuf, u64>>>,
@@ -58,6 +60,7 @@ impl ScanContext {
             mode,
             custom_root,
             large_file_threshold: crate::scanners::large_files::DEFAULT_THRESHOLD,
+            rules: Default::default(),
             cancel,
             coverage: Arc::new(ScanCoverage::default()),
             size_cache: Arc::new(Mutex::new(HashMap::new())),
@@ -80,6 +83,11 @@ impl ScanContext {
     /// Builder: override the large-file threshold (bytes).
     pub fn with_large_file_threshold(mut self, bytes: u64) -> Self {
         self.large_file_threshold = bytes;
+        self
+    }
+
+    pub fn with_rules(mut self, rules: crate::safety::rules::ProtectionRules) -> Self {
+        self.rules = Arc::new(rules);
         self
     }
 

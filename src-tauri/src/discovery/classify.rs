@@ -84,6 +84,49 @@ const PHOTO_EXT: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "gif", "tif",
 const VIDEO_EXT: &[&str] = &["mp4", "mov", "m4v", "mkv", "avi", "wmv", "flv", "webm", "mts", "m2ts", "3gp", "braw", "r3d"];
 const AUDIO_EXT: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "aiff", "aif", "ogg", "opus", "alac", "caf"];
 
+/// File types for the "by type" view: a plain statement about the name's
+/// extension, independent of where the file is.
+pub const FILE_KINDS: &[(&str, &str)] = &[
+    ("photos", "Photos & images"), ("videos", "Videos"), ("audio", "Music & audio"), ("documents", "Documents"),
+    ("archives", "Archives"), ("installers", "Disk images & installers"), ("virtual-disks", "Virtual machine disks"),
+    ("code", "Source code"), ("programs", "Programs & libraries"), ("databases", "Databases"), ("models", "AI model files"),
+    ("logs", "Logs"), ("other", "Other types"), ("none", "No file type"),
+];
+
+pub fn file_kind(name: &str) -> usize {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return 13 };
+    if stem.is_empty() || ext.is_empty() {
+        return 13;
+    }
+    // Lower-cased on the stack: this runs once per file.
+    let mut buf = [0u8; 12];
+    let b = ext.as_bytes();
+    if b.len() > buf.len() || !b.is_ascii() {
+        return 12;
+    }
+    for (o, i) in buf.iter_mut().zip(b) {
+        *o = i.to_ascii_lowercase();
+    }
+    let e = std::str::from_utf8(&buf[..b.len()]).unwrap_or("");
+    match e {
+        "raw" => 0, // a photo far more often than a disk
+        _ if PHOTO_EXT.contains(&e) => 0,
+        _ if VIDEO_EXT.contains(&e) => 1,
+        _ if AUDIO_EXT.contains(&e) => 2,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "pages" | "numbers" | "key" | "txt" | "rtf" | "md" | "csv" | "epub" | "odt" => 3,
+        _ if ARCHIVE_EXT.contains(&e) => 4,
+        _ if IMAGE_EXT.contains(&e) => 5,
+        _ if VM_DISK_EXT.contains(&e) => 6,
+        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "rs" | "py" | "go" | "java" | "kt" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp" | "m" | "mm" | "rb" | "php" | "cs" | "html" | "css" | "scss"
+        | "json" | "yaml" | "yml" | "toml" | "xml" | "sh" | "map" | "vue" | "svelte" => 7,
+        "dylib" | "so" | "a" | "o" | "dll" | "exe" | "rlib" | "rmeta" | "node" | "wasm" | "jar" | "class" | "pyc" | "bin" => 8,
+        "db" | "sqlite" | "sqlite3" | "db-wal" | "sqlite-wal" | "realm" | "ldb" | "mdb" => 9,
+        "gguf" | "safetensors" | "onnx" | "pt" | "pth" | "mlmodel" | "ggml" => 10,
+        "log" => 11,
+        _ => 12,
+    }
+}
+
 /// Firmlinked top-level folders of the macOS data volume. A path under
 /// /System/Volumes/Data/<one of these> is shown as /<one of these>.
 const FIRMLINKED: &[&str] = &["Users", "Applications", "Library", "private", "opt", "usr", "cores", "sw", "Volumes"];
@@ -438,6 +481,13 @@ mod tests {
 
     fn at(p: &str) -> Class {
         cl().classify_dir(Path::new(p), None)
+    }
+
+    #[test]
+    fn file_kinds() {
+        let k = |n| FILE_KINDS[file_kind(n)].0;
+        assert_eq!([k("A.HEIC"), k("x.dmg"), k("a.tar.gz"), k(".zshrc"), k("Makefile"), k("a.unknownextension"), k("m.gguf"), k("a.é")],
+            ["photos", "installers", "archives", "none", "none", "other", "models", "other"]);
     }
 
     #[test]

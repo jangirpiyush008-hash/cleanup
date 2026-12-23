@@ -40,6 +40,12 @@ pub enum Category {
     Snapshots,
     SystemManaged,
     Other,
+    // v4
+    Installer,
+    CrashReport,
+    BuildArtifact,
+    AppLeftover,
+    Application,
 }
 
 impl Category {
@@ -59,6 +65,11 @@ impl Category {
             Category::Snapshots => "System snapshots",
             Category::SystemManaged => "System managed",
             Category::Other => "Other",
+            Category::Installer => "Installers",
+            Category::CrashReport => "Crash reports",
+            Category::BuildArtifact => "Build artifacts",
+            Category::AppLeftover => "App leftovers",
+            Category::Application => "Applications",
         }
     }
 }
@@ -84,6 +95,52 @@ pub struct ScanItem {
     /// refuses any item without one.
     #[serde(default)]
     pub fingerprint: Option<ScanFingerprint>,
+
+    // ─── v4: filled in centrally by `scanners::merge::finalize` ───
+    /// Disk blocks actually used (`st_blocks × 512`, hard links once).
+    /// None where the platform can't report it (Windows).
+    #[serde(default)]
+    pub allocated: Option<u64>,
+    /// Newest modification time of the file, or of anything inside the
+    /// folder (Unix seconds).
+    #[serde(default)]
+    pub modified: Option<i64>,
+    #[serde(default)]
+    pub file_count: Option<u64>,
+    /// Something inside could not be read: sizes are a lower bound.
+    #[serde(default)]
+    pub incomplete: bool,
+    /// Installed app this belongs to, when it can be attributed.
+    #[serde(default)]
+    pub app: Option<String>,
+    /// Which scanner reported it, and any others that found the same path.
+    #[serde(default)]
+    pub scanner: String,
+    #[serde(default)]
+    pub also_found_by: Vec<String>,
+    /// SAFE / REVIEW / PROTECTED / UNKNOWN. Unknown is never eligible.
+    #[serde(default = "unclassified")]
+    pub classification: SafetyClass,
+    /// Would the authorization pipeline currently accept it?
+    #[serde(default)]
+    pub eligible: bool,
+    /// Why it is not eligible.
+    #[serde(default)]
+    pub skip_reason: Option<String>,
+}
+
+fn unclassified() -> SafetyClass {
+    SafetyClass::Unclassified
+}
+
+impl From<RiskLevel> for SafetyClass {
+    fn from(r: RiskLevel) -> Self {
+        match r {
+            RiskLevel::SafeToClean => SafetyClass::Safe,
+            RiskLevel::Review => SafetyClass::Review,
+            RiskLevel::Protected => SafetyClass::Protected,
+        }
+    }
 }
 
 impl ScanItem {
@@ -111,6 +168,16 @@ impl ScanItem {
             requires_app_closed,
             discovered_at: chrono::Utc::now(),
             fingerprint: None,
+            allocated: None,
+            modified: None,
+            file_count: None,
+            incomplete: false,
+            app: None,
+            scanner: String::new(),
+            also_found_by: vec![],
+            classification: risk.into(),
+            eligible: false,
+            skip_reason: None,
         }
     }
 }
@@ -130,6 +197,18 @@ pub struct ScanFingerprint {
     pub mtime_nanos: Option<u32>,
     /// Hex SHA-256 of the content, for regular files ≤ 1 MiB.
     pub sha256: Option<String>,
+    /// v4: contents stamp of a folder, taken only where nothing should be
+    /// writing to it (app bundles, build artifacts, leftovers). Any change
+    /// inside → skipped.
+    #[serde(default)]
+    pub tree: Option<TreeStamp>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TreeStamp {
+    pub files: u64,
+    pub logical: u64,
+    pub newest: Option<i64>,
 }
 
 /// Which family of locations a scan walks. The frontend picks one.
@@ -240,7 +319,12 @@ pub struct DeletionResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanupSummary {
     pub results: Vec<DeletionResult>,
+    /// Bytes measured immediately before each confirmed move. They sit in
+    /// the Trash until it is emptied, so free space does not change yet.
     pub total_reclaimed: u64,
+    /// v4: id of the operation record in History.
+    #[serde(default)]
+    pub operation_id: Option<String>,
     pub volume_free_after: u64,
     pub volume_used_after: u64,
 }
@@ -1330,8 +1414,19 @@ pub struct OverviewTotals {
     pub macos_system_volume_bytes: Option<u64>,
 }
 
+/// Allocated bytes of all measured files with one kind of extension.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileTypeTotal {
+    pub kind: String,
+    pub label: String,
+    pub allocated_bytes: u64,
+    pub file_count: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct StorageIntelligenceReport {
+    #[serde(default)]
+    pub file_types: Vec<FileTypeTotal>,
     pub generated_at: chrono::DateTime<chrono::Utc>,
     pub platform: String,
     pub arch: String,

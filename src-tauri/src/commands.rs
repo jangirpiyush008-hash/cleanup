@@ -13,7 +13,11 @@
 
 use crate::models::*;
 use crate::platform;
+use crate::engine::{self, CandidateSet};
+use crate::history::HistoryState;
+use crate::safety::authorize::{Authorizer, CleanupScope};
 use crate::safety::deletion::{DeletionEngine, Options as DeleteOptions};
+use crate::safety::rules::ProtectionRules;
 use crate::scanners::{scanners_for_mode, ScanContext, ScanOutcome};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,6 +37,41 @@ pub struct SessionState {
     /// Phase 13: cancel flags for the read-only report screens
     /// (duplicates, media, storage …), keyed by task name.
     pub tasks: TaskRegistry,
+    /// v4: lists built by other features (uninstall, build output,
+    /// duplicates). Newest last; only a few are kept.
+    pub sets: Mutex<Vec<CandidateSet>>,
+}
+
+const MAX_SETS: usize = 8;
+
+impl SessionState {
+    pub fn keep_set(&self, set: CandidateSet) {
+        if let Ok(mut g) = self.sets.lock() {
+            if g.len() >= MAX_SETS {
+                g.remove(0);
+            }
+            g.push(set);
+        }
+    }
+
+    /// The items a request names, with the scope the backend gave their
+    /// list. The frontend can choose items but never the scope.
+    pub fn resolve(&self, req: &CleanupRequest) -> Result<CandidateSet, String> {
+        let set = self.sets.lock().map_err(|_| "state lock poisoned")?.iter().find(|s| s.session_id == req.session_id).cloned();
+        if let Some(mut s) = set {
+            s.items = pick(&s.items, req)?;
+            return Ok(s);
+        }
+        let g = self.last_report.lock().map_err(|_| "state lock poisoned")?;
+        let items = resolve_cleanup_items(g.as_ref(), req)?;
+        Ok(CandidateSet { session_id: req.session_id.clone(), scope: CleanupScope::Standard, title: "Cleanup".into(), items })
+    }
+}
+
+/// The user's protection rules. An unreadable store is an error, never "no
+/// rules": scans and cleanups stop rather than ignore a protection.
+pub fn load_rules(history: &HistoryState) -> Result<ProtectionRules, String> {
+    history.with(|h| h.setting("rules"))
 }
 
 impl Default for SessionState {
@@ -41,6 +80,7 @@ impl Default for SessionState {
             last_report: Mutex::new(None),
             current_cancel: Mutex::new(None),
             tasks: TaskRegistry::default(),
+            sets: Mutex::default(),
         }
     }
 }
@@ -99,7 +139,7 @@ impl TaskRegistry {
 /// Run a read-only report on a blocking thread as a named, cancellable
 /// task. A run that was stopped returns `Err(CANCELLED)` so a partial
 /// report is never shown as a complete one.
-async fn run_report<T, F>(state: &SessionState, task: &'static str, f: F) -> Result<T, String>
+pub(crate) async fn run_report<T, F>(state: &SessionState, task: &'static str, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(Arc<AtomicBool>) -> T + Send + 'static,
@@ -118,7 +158,7 @@ where
 }
 
 /// A fresh context for a report run over the default (home) roots.
-fn report_ctx(cancel: Arc<AtomicBool>) -> ScanContext {
+pub(crate) fn report_ctx(cancel: Arc<AtomicBool>) -> ScanContext {
     ScanContext::new(uuid::Uuid::new_v4().to_string(), ScanMode::Deep, None, cancel, None)
 }
 
@@ -133,8 +173,12 @@ pub async fn scan(
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
     dstate: tauri::State<'_, DiscoveryState>,
+    history: tauri::State<'_, HistoryState>,
     req: Option<ScanRequest>,
 ) -> Result<ScanReport, String> {
+    // Reading still works without the store; the rows then show nothing as
+    // protected by a rule, and cleanup itself refuses to start.
+    let rules = load_rules(&history).unwrap_or_default();
     let req = req.unwrap_or_default();
     let started = chrono::Utc::now();
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -181,7 +225,8 @@ pub async fn scan(
         cancel.clone(),
         Some(tx),
     )
-    .with_large_file_threshold(large_threshold);
+    .with_large_file_threshold(large_threshold)
+    .with_rules(rules);
     let mode = req.mode;
 
     // v3.1: a Full System scan also runs the universal discovery engine
@@ -229,6 +274,9 @@ pub async fn scan(
     }
     if let Some(ix) = index {
         dstate.set_index(ix);
+    }
+    if let Some(r) = report.intelligence.as_deref() {
+        dstate.remember(r, &history);
     }
 
     // Cache for cleanup lookup.
@@ -282,15 +330,25 @@ pub fn scan_blocking(ctx: &ScanContext, mode: ScanMode, started: chrono::DateTim
     let mut errors = Vec::new();
     let mut scanners_run = Vec::new();
     for (name, out) in outcomes {
-        scanners_run.push(name);
-        items.extend(out.items);
+        items.extend(out.items.into_iter().map(|mut i| {
+            i.scanner = name.clone();
+            i
+        }));
         errors.extend(out.errors);
+        scanners_run.push(name);
     }
 
-    // Phase 10: snapshot every item (identity, mtime, size, small-file
-    // hash) so cleanup can prove nothing changed since the user reviewed it.
+    // v4: one row per path (two scanners can find the same folder), then
+    // measure, attribute, fingerprint (Phase 10) and decide eligibility.
+    let mut items = crate::scanners::merge::merge(items);
+    let home = platform::home();
+    let apps = {
+        let c = ctx.cancel.clone();
+        use crate::discovery::attribution::{app_roots, discover_apps, AppIndex};
+        AppIndex::new(discover_apps(&app_roots(&home), &move || c.load(Ordering::Relaxed)))
+    };
     items.par_iter_mut().for_each(|i: &mut ScanItem| {
-        i.fingerprint = crate::safety::fingerprint::capture(std::path::Path::new(&i.path));
+        crate::scanners::merge::enrich(i, &ctx.rules, &crate::safety::authorize::CleanupScope::Standard, Some((&apps, &home)), false);
     });
 
     let vol = platform::home_volume_stats();
@@ -354,16 +412,20 @@ pub fn resolve_cleanup_items(
                 .into(),
         );
     }
+    pick(&report.items, req)
+}
+
+fn pick(all: &[ScanItem], req: &CleanupRequest) -> Result<Vec<ScanItem>, String> {
     let wanted: std::collections::HashSet<&String> = req.item_ids.iter().collect();
-    let items: Vec<ScanItem> =
-        report.items.iter().filter(|i| wanted.contains(&i.id)).cloned().collect();
+    let mut found = std::collections::HashSet::new();
+    let items: Vec<ScanItem> = all.iter().filter(|i| wanted.contains(&i.id) && found.insert(&i.id)).cloned().collect();
     if items.is_empty() {
         return Err("No matching items to clean.".into());
     }
     if items.len() != wanted.len() {
         return Err(format!(
             "{} selected item(s) are not in the current scan. Please re-run the scan.",
-            wanted.len() - items.len()
+            wanted.len().saturating_sub(items.len())
         ));
     }
     if let Some(bad) = items.iter().find(|i| crate::safety::fingerprint::path_id(&i.path) != i.id) {
@@ -378,45 +440,46 @@ pub async fn cleanup(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
+    history: tauri::State<'_, HistoryState>,
     req: CleanupRequest,
 ) -> Result<CleanupSummary, String> {
     // v3.1: only the main window may clean (the MacBot companion window
     // is decoration and never asks for deletions).
     require_main_window(&window)?;
-    // 1. Resolve item IDs back to the full ScanItems from the cached report.
-    let items: Vec<ScanItem> = {
-        let guard = state
-            .last_report
-            .lock()
-            .map_err(|_| "state lock poisoned".to_string())?;
-        resolve_cleanup_items(guard.as_ref(), &req)?
-    };
+    let set = state.resolve(&req)?;
+    engine::check_selection(&set.items, &set.scope)?;
+    let rules = load_rules(&history)?;
 
-    // v3.1: same per-item engine call as `move_batch_to_trash`, one item at
-    // a time, so MacBot can react to each real outcome as it happens.
-    let _ = app.emit("mc:cleanup-started", serde_json::json!({ "count": items.len() }));
-    let app_items = app.clone();
-    let results = tokio::task::spawn_blocking(move || {
-        let opts = DeleteOptions::default();
-        items
-            .into_iter()
-            .map(|i| {
-                let r = DeletionEngine::move_one(i, &opts);
-                let _ = app_items.emit("mc:cleanup-item", serde_json::json!({
-                    "id": r.item.id,
-                    "outcome": match r.outcome {
-                        DeletionOutcome::MovedToTrash => "moved-to-trash",
-                        DeletionOutcome::Skipped { .. } => "skipped",
-                        DeletionOutcome::Failed { .. } => "failed",
-                    },
-                    "bytes": r.bytes_reclaimed,
-                }));
-                r
-            })
-            .collect::<Vec<_>>()
+    // One item at a time, so MacBot can react to each real outcome.
+    let _ = app.emit("mc:cleanup-started", serde_json::json!({ "count": set.items.len() }));
+    let handle = app.clone();
+    let run = tokio::task::spawn_blocking(move || {
+        use tauri::Manager;
+        let history = handle.state::<HistoryState>();
+        let auth = Authorizer::new(rules, set.scope);
+        engine::run(set.items, &set.title, &auth, &history, &engine::SystemTrash, &mut |r| {
+            let _ = handle.emit("mc:cleanup-item", serde_json::json!({
+                "id": r.item.id,
+                "outcome": match r.outcome {
+                    DeletionOutcome::MovedToTrash => "moved-to-trash",
+                    DeletionOutcome::Skipped { .. } => "skipped",
+                    DeletionOutcome::Failed { .. } => "failed",
+                },
+                "bytes": r.bytes_reclaimed,
+            }));
+        })
     })
     .await
-    .map_err(|e| format!("cleanup task failed: {}", e))?;
+    .map_err(|e| format!("cleanup task failed: {}", e))
+    .and_then(|r| r);
+    let run = match run {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = app.emit("mc:cleanup-finished", serde_json::json!({ "moved": 0, "total": 0 }));
+            return Err(e);
+        }
+    };
+    let results = run.results;
 
     let total_reclaimed: u64 = results
         .iter()
@@ -434,6 +497,7 @@ pub async fn cleanup(
         total_reclaimed,
         volume_free_after: vol.free,
         volume_used_after: vol.used,
+        operation_id: Some(run.operation_id),
     };
 
     // Phase 12: XP only after the Trash confirmed at least one move, and a
@@ -464,25 +528,22 @@ fn emit_award(app: &tauri::AppHandle, r: crate::progress::AwardResult) {
 }
 
 /// Phase 11: the real dry run. Resolves the selection exactly like
-/// `cleanup`, then runs only `DeletionEngine::preflight` — the same safety
-/// gate cleanup uses — on each item. Nothing is moved, renamed or written.
+/// `cleanup`, then runs only the authorization step
+/// cleanup uses — on each item. Nothing is moved, renamed or written.
 #[tauri::command]
 pub async fn cleanup_preflight(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, SessionState>,
     progress: tauri::State<'_, crate::progress::ProgressState>,
+    history: tauri::State<'_, HistoryState>,
     req: CleanupRequest,
 ) -> Result<Vec<PreflightVerdict>, String> {
     require_main_window(&window)?;
-    let items: Vec<ScanItem> = {
-        let guard = state
-            .last_report
-            .lock()
-            .map_err(|_| "state lock poisoned".to_string())?;
-        resolve_cleanup_items(guard.as_ref(), &req)?
-    };
-    let verdicts = tokio::task::spawn_blocking(move || preflight_all(items))
+    let set = state.resolve(&req)?;
+    engine::check_selection(&set.items, &set.scope)?;
+    let rules = load_rules(&history)?;
+    let verdicts = tokio::task::spawn_blocking(move || engine::preview(set.items, &Authorizer::new(rules, set.scope)))
         .await
         .map_err(|e| format!("preflight task failed: {}", e))?;
 
@@ -657,6 +718,7 @@ pub async fn large_file_presets() -> Vec<crate::models::LargeFilePreset> {
 #[tauri::command]
 pub async fn near_duplicate_report(
     state: tauri::State<'_, SessionState>,
+    cache: tauri::State<'_, crate::commands_v4::Cache>,
     threshold: Option<u32>,
     root: Option<String>,
 ) -> Result<crate::models::NearDuplicateReport, String> {
@@ -673,12 +735,16 @@ pub async fn near_duplicate_report(
         }
     })
     .await
+    .map(|r| {
+        cache.allow_previews(r.groups.iter().flat_map(|g| g.files.iter().map(|f| f.path.clone())));
+        r
+    })
 }
 
 /// Phase 13: an optional folder for the duplicates / similar photos /
 /// media screens. Validated exactly like a folder-scan root (canonical,
 /// exists, is a folder). `None` means the default personal folders.
-fn report_root(root: Option<&str>) -> Result<Option<(String, PathBuf)>, String> {
+pub(crate) fn report_root(root: Option<&str>) -> Result<Option<(String, PathBuf)>, String> {
     match root {
         None => Ok(None),
         Some(p) => {
@@ -861,7 +927,7 @@ pub async fn move_to_applications(app: tauri::AppHandle, window: tauri::WebviewW
 
 // ─── v3.1: Storage intelligence, pause/resume, drill-down ─────────
 
-fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     if window.label() == "main" {
         Ok(())
     } else {
@@ -875,6 +941,8 @@ pub struct DiscoveryState {
     pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
     index: Mutex<crate::discovery::DirIndex>,
     apps: Mutex<Option<Arc<crate::discovery::attribution::AppIndex>>>,
+    /// v4: the last finished storage report, for the assistant.
+    pub last: Mutex<Option<Arc<StorageIntelligenceReport>>>,
 }
 
 impl DiscoveryState {
@@ -902,11 +970,45 @@ impl DiscoveryState {
     pub fn is_paused(&self, task: &str) -> bool {
         self.pauses.lock().ok().and_then(|m| m.get(task).map(|f| f.load(Ordering::Relaxed))).unwrap_or(false)
     }
+    /// Keep a finished storage report and add it to the growth history.
+    pub fn remember(&self, r: &StorageIntelligenceReport, history: &HistoryState) {
+        if r.cancelled {
+            return;
+        }
+        if let Some(s) = snapshot_of(r, &self.index.lock().map(|g| g.clone()).unwrap_or_default()) {
+            let _ = history.with(|h| h.add_snapshot(&s, chrono::Utc::now()).map_err(|e| e.to_string()));
+        }
+        if let Ok(mut g) = self.last.lock() {
+            *g = Some(Arc::new(r.clone()));
+        }
+    }
     pub fn set_index(&self, ix: crate::discovery::DirIndex) {
         if let Ok(mut g) = self.index.lock() {
             *g = ix;
         }
     }
+}
+
+/// What is kept of a storage scan to show growth later: folders of 20 MB
+/// and more. Scans of one chosen folder are not comparable and not kept.
+pub fn snapshot_of(r: &StorageIntelligenceReport, index: &crate::discovery::DirIndex) -> Option<crate::history::SnapshotInput> {
+    let scope = match r.scope {
+        DiscoveryScope::Deep => "deep",
+        DiscoveryScope::FullSystem => "full",
+        _ => return None,
+    };
+    let mut dirs: Vec<&DiscoveredDir> = index.0.values().filter(|d| d.allocated_bytes >= 20 * 1024 * 1024 && d.depth > 0).collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.allocated_bytes));
+    dirs.truncate(3000);
+    Some(crate::history::SnapshotInput {
+        scope: scope.into(),
+        complete: r.coverage_complete,
+        measured: r.overview.measured_bytes as i64,
+        used: r.overview.used_bytes as i64,
+        capacity: r.overview.capacity_bytes as i64,
+        dirs: dirs.iter().map(|d| (d.path.clone(), d.allocated_bytes as i64, !d.incomplete && !d.permission_denied)).collect(),
+        categories: r.categories.iter().map(|c| (c.label.clone(), c.allocated_bytes as i64)).collect(),
+    })
 }
 
 /// Emits `mc:discovery-progress` a few times a second and notable
@@ -973,6 +1075,7 @@ pub async fn storage_intelligence(
     app: tauri::AppHandle,
     state: tauri::State<'_, SessionState>,
     dstate: tauri::State<'_, DiscoveryState>,
+    history: tauri::State<'_, HistoryState>,
     req: DiscoveryRequest,
 ) -> Result<StorageIntelligenceReport, String> {
     let root = match (req.scope, req.root.as_deref()) {
@@ -997,6 +1100,7 @@ pub async fn storage_intelligence(
     dstate.end_pause("intelligence");
     let out = out?;
     dstate.set_index(out.index.clone());
+    dstate.remember(&out.report, &history);
     Ok(out.report)
 }
 

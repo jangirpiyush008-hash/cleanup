@@ -38,6 +38,11 @@ image            = { version = "0.25", default-features = false, features = ["jp
 [target.'cfg(unix)'.dependencies]
 libc             = "0.2"
 
+# v4: native Trash (gives back where the item landed) and thermal state.
+# Already in the tree through tauri and trash; no new code is pulled in.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSProcessInfo", "NSString", "NSURL"] }
+
 [target.'cfg(windows)'.dependencies]
 windows          = { version = "0.58", features = [
     "Win32_Foundation",

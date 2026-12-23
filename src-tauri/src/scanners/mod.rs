@@ -36,6 +36,9 @@ pub mod large_files;
 pub mod uv_cache;
 pub mod whatsapp_protected;
 pub mod app_remnants;
+pub mod leftovers;
+pub mod merge;
+pub mod tool_caches;
 
 pub struct ScanOutcome {
     pub items: Vec<ScanItem>,
@@ -71,6 +74,11 @@ pub fn all_scanners() -> Vec<Box<dyn Scanner>> {
         Box::new(large_files::LargeFilesScanner),
         Box::new(uv_cache::UvCacheScanner),
         Box::new(whatsapp_protected::WhatsAppProtectedScanner),
+        // v4
+        Box::new(tool_caches::ToolCachesScanner),
+        Box::new(leftovers::InstallersScanner),
+        Box::new(leftovers::CrashReportsScanner),
+        Box::new(leftovers::AppEngineCachesScanner),
         // v3.1: Full System only — makes Full System genuinely deeper than Deep.
         Box::new(app_remnants::AppRemnantsScanner),
     ]

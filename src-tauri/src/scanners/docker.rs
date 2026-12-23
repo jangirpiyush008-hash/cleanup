@@ -5,9 +5,10 @@ use crate::scanners::{ScanContext, ScanOutcome, Scanner};
 /// on macOS, `ext4.vhdx` on Windows) grows to whatever the container disk
 /// has ever used. Docker never reclaims it automatically.
 ///
-/// Classified as Review — deleting Docker.raw destroys all containers,
-/// volumes and images. The right tool is `docker system prune`; this
-/// scanner surfaces the size so the user knows it exists.
+/// Protected (v4; it used to be selectable as Review): the file holds every
+/// container, image and *volume*, and volumes are databases and other data
+/// that exist nowhere else. The Developer Center asks Docker itself what is
+/// unused; this scanner only shows the size.
 pub struct DockerScanner;
 
 impl Scanner for DockerScanner {
@@ -23,8 +24,8 @@ impl Scanner for DockerScanner {
             (
                 home.join("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"),
                 "Docker.raw disk image",
-                "Docker Desktop's virtual disk. Contains all containers, images and volumes.",
-                RiskLevel::Review,
+                "Docker Desktop's virtual disk. Contains all containers, images and volumes. Open the Developer Center to see which parts Docker says are unused.",
+                RiskLevel::Protected,
             ),
             (
                 home.join("Library/Group Containers/group.com.docker"),
@@ -39,8 +40,8 @@ impl Scanner for DockerScanner {
             (
                 home.join("AppData\\Local\\Docker\\wsl\\data\\ext4.vhdx"),
                 "Docker WSL disk (ext4.vhdx)",
-                "Docker Desktop's WSL disk. Contains all containers, images and volumes.",
-                RiskLevel::Review,
+                "Docker Desktop's WSL disk. Contains all containers, images and volumes. Open the Developer Center to see which parts Docker says are unused.",
+                RiskLevel::Protected,
             ),
             (
                 home.join("AppData\\Roaming\\Docker Desktop"),

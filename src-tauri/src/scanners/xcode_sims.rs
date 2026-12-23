@@ -16,7 +16,7 @@ impl Scanner for XcodeSimulatorsScanner {
     fn name(&self) -> &'static str { "Xcode simulators" }
 
     #[cfg(not(target_os = "macos"))]
-    fn scan(&self, ctx: &ScanContext) -> ScanOutcome {
+    fn scan(&self, _: &ScanContext) -> ScanOutcome {
         ScanOutcome { items: vec![], errors: vec![] }
     }
 

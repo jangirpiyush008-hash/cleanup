@@ -84,7 +84,27 @@ pub fn capture(path: &Path) -> Option<ScanFingerprint> {
     let is_dir = md.is_dir();
     let size_bytes = if md.is_file() { md.len() } else { 0 };
     let sha256 = if md.is_file() && md.len() <= HASH_MAX_BYTES { sha256_file(path) } else { None };
-    Some(ScanFingerprint { is_dir, size_bytes, dev, ino, mtime_secs, mtime_nanos, sha256 })
+    Some(ScanFingerprint { is_dir, size_bytes, dev, ino, mtime_secs, mtime_nanos, sha256, tree: None })
+}
+
+/// (device, inode) of the item itself, not following a final symlink.
+pub fn capture_identity(path: &Path) -> Option<(Option<u64>, Option<u64>)> {
+    std::fs::symlink_metadata(path).ok().map(|md| dev_ino(&md))
+}
+
+/// v4: like `capture`, plus a contents stamp for folders nothing should be
+/// writing to. `verify` then refuses the folder if anything inside changed.
+pub fn capture_strict(path: &Path) -> Option<ScanFingerprint> {
+    let mut fp = capture(path)?;
+    if fp.is_dir {
+        fp.tree = tree_stamp(path);
+    }
+    Some(fp)
+}
+
+fn tree_stamp(path: &Path) -> Option<crate::models::TreeStamp> {
+    let m = crate::safety::measure::measure_tree(path).ok()?;
+    Some(crate::models::TreeStamp { files: m.files, logical: m.logical, newest: m.newest })
 }
 
 /// Re-take the snapshot and compare. `Err(reason)` on any drift.
@@ -113,6 +133,11 @@ pub fn verify(scan: &ScanFingerprint, path: &Path) -> Result<(), String> {
         }
         if scan.sha256.is_some() && scan.sha256 != now.sha256 {
             return Err("File contents changed since the scan; skipped.".into());
+        }
+    }
+    if let Some(t) = &scan.tree {
+        if tree_stamp(path).as_ref() != Some(t) {
+            return Err("Something inside this folder changed since the scan; skipped.".into());
         }
     }
     Ok(())
@@ -240,6 +265,20 @@ mod tests {
         fp.dev = fp.dev.map(|v| v ^ 0xdead_beef); // simulate a different volume
         let err = verify(&fp, &f).unwrap_err();
         assert!(err.contains("different filesystem"), "{}", err);
+        fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn strict_folder_rejects_any_change_inside() {
+        let d = tmp("strict");
+        let c = d.join("target");
+        fs::create_dir_all(c.join("deep")).unwrap();
+        write(&c.join("deep/a"), b"one");
+        let fp = capture_strict(&c).unwrap();
+        assert!(fp.tree.is_some());
+        assert!(verify(&fp, &c).is_ok());
+        write(&c.join("deep/b"), b"x");
+        assert!(verify(&fp, &c).unwrap_err().contains("inside this folder changed"));
         fs::remove_dir_all(d).ok();
     }
 

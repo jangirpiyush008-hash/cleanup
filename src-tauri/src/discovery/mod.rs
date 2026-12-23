@@ -406,6 +406,16 @@ pub fn run(req: &DiscoveryRequest, custom_root: Option<PathBuf>, ctl: &Control, 
         denied,
         denied_truncated,
         largest_dirs,
+        file_types: {
+            let mut v: Vec<FileTypeTotal> = classify::FILE_KINDS
+                .iter()
+                .zip(&out.types)
+                .filter(|(_, t)| t.1 > 0)
+                .map(|(k, t)| FileTypeTotal { kind: k.0.into(), label: k.1.into(), allocated_bytes: t.0, file_count: t.1 })
+                .collect();
+            v.sort_by_key(|t| std::cmp::Reverse(t.allocated_bytes));
+            v
+        },
         largest_files: out.largest_files,
         hidden,
         apps: fps.apps,

@@ -1,6 +1,9 @@
 // Cross-platform helpers for filesystem and process introspection.
 
+#[cfg(target_os = "macos")]
+pub mod iokit;
 pub mod permissions;
+pub mod trash;
 #[cfg(target_os = "macos")]
 pub mod imageio;
 

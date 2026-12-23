@@ -92,7 +92,7 @@ const TARGETS: &[Target] = &[
         explanation: "Per-session sandbox snapshots Claude Code builds for tool execution. \
                       Never garbage-collected automatically; can grow into tens of GB on heavy users.",
         recovery: "Moved to Trash. Claude Code rebuilds a VM bundle the next time it needs one.",
-        risk: RiskLevel::SafeToClean,
+        risk: RiskLevel::Review,
     },
     Target {
         label: "Claude Code caches",
@@ -180,7 +180,8 @@ impl Scanner for DevCacheScanner {
                         t.risk,
                         t.explanation,
                         t.recovery,
-                        None,
+                        // v4: checked before the move, not only advised.
+                        if t.label.starts_with("Xcode") { Some("Xcode".into()) } else if t.label.starts_with("Claude") { Some("Claude".into()) } else { None },
                     ));
                 }
                 Ok(_) => {}

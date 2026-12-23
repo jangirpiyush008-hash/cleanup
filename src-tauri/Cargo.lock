@@ -2174,6 +2174,7 @@ dependencies = [
  "dirs 5.0.1",
  "image",
  "libc",
+ "objc2-foundation",
  "plist",
  "rayon",
  "rusqlite",

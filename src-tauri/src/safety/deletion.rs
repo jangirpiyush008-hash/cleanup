@@ -12,7 +12,7 @@
 
 use crate::models::{DeletionOutcome, DeletionResult, RiskLevel, ScanItem};
 use crate::safety::fingerprint;
-use crate::safety::protected_paths::{ProtectedPaths, Verdict};
+use crate::safety::protected_paths::{PathScope, ProtectedPaths, Verdict};
 use std::path::{Path, PathBuf};
 
 pub struct DeletionEngine;
@@ -21,9 +21,12 @@ pub struct Options {
     pub ignore_size_mismatch: bool,
     /// Phase 10: refuse items that carry no scan-time fingerprint.
     pub require_fingerprint: bool,
+    /// v4: which path policy applies. `Standard` unless the request came
+    /// from the uninstaller or the duplicate review.
+    pub scope: PathScope,
 }
 impl Default for Options {
-    fn default() -> Self { Self { ignore_size_mismatch: false, require_fingerprint: true } }
+    fn default() -> Self { Self { ignore_size_mismatch: false, require_fingerprint: true, scope: PathScope::Standard } }
 }
 
 impl DeletionEngine {
@@ -42,7 +45,7 @@ impl DeletionEngine {
 
         // 1. Re-check ProtectedPaths at delete time — the scan-time risk
         //    label is advisory only. Belt-and-braces.
-        if let Verdict::Blocked(reason) = ProtectedPaths::is_allowed_for_deletion(&item.path) {
+        if let Verdict::Blocked(reason) = ProtectedPaths::check_scope(opts.scope, &item.path) {
             return Err(reason);
         }
 
@@ -50,14 +53,28 @@ impl DeletionEngine {
 
         // 2. Must exist (lstat: a dangling symlink still "exists" here and
         //    is then refused by the canonicalize step).
-        if std::fs::symlink_metadata(path).is_err() {
-            return Err("Path no longer exists.".into());
+        let lstat = std::fs::symlink_metadata(path).map_err(|_| "Path no longer exists.".to_string())?;
+
+        // 2b. v4: the item itself must not be a symlink. Resolving it would
+        //     move whatever it points at, not what the user reviewed.
+        if lstat.file_type().is_symlink() {
+            return Err("Symlink target rejected: this is a link to somewhere else; links are left alone.".into());
+        }
+
+        // 2c. v4: only this user's own files. MacBot never asks for an
+        //     administrator password.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if lstat.uid() != unsafe { libc::geteuid() } {
+                return Err("Owned by the system or another user. MacBot never asks for an administrator password.".into());
+            }
         }
 
         // 3. Symlink escape check — resolve to canonical and re-validate.
         let canonical = std::fs::canonicalize(path)
             .map_err(|e| format!("Could not resolve path: {}", e))?;
-        if let Verdict::Blocked(reason) = ProtectedPaths::is_allowed_for_deletion(&canonical) {
+        if let Verdict::Blocked(reason) = ProtectedPaths::check_scope(opts.scope, &canonical) {
             return Err(format!("Symlink target rejected: {}", reason));
         }
 
@@ -97,11 +114,10 @@ impl DeletionEngine {
             }
         };
 
-        // 6. Move to Trash via the cross-platform `trash` crate.
-        //    On macOS this uses NSFileManager, on Windows the Recycle Bin.
+        // 6. Move to Trash (NSFileManager on macOS, Recycle Bin on Windows).
         //    Never rm; never permanent delete.
-        match trash::delete(&canonical) {
-            Ok(()) => DeletionResult {
+        match crate::platform::trash::move_to_trash(&canonical) {
+            Ok(_) => DeletionResult {
                 bytes_reclaimed: item.size,
                 item,
                 outcome: DeletionOutcome::MovedToTrash,
@@ -115,29 +131,10 @@ impl DeletionEngine {
     }
 }
 
-/// Recursive size measurement. Skips files it can't read rather than failing.
+/// Recursive size measurement (logical bytes, hard links counted once,
+/// symlinks never followed, one filesystem). Skips files it can't read.
 pub fn measure_size(path: &Path) -> std::io::Result<u64> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        // Never follow symlinks when measuring — we count the link itself.
-        return Ok(meta.len());
-    }
-    if meta.is_file() {
-        return Ok(meta.len());
-    }
-    let mut total: u64 = 0;
-    for entry in walkdir::WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        if let Ok(md) = entry.metadata() {
-            if md.is_file() {
-                total = total.saturating_add(md.len());
-            }
-        }
-    }
-    Ok(total)
+    crate::safety::measure::measure_tree(path).map(|m| m.logical)
 }
 
 // ─── Tests ────────────────────────────────────────────────────────
@@ -268,6 +265,28 @@ mod tests {
         let canon = DeletionEngine::preflight(&it, &Options::default()).unwrap();
         assert_eq!(canon, fs::canonicalize(&p).unwrap());
         fs::remove_dir_all(dir).ok();
+    }
+
+    // v4: a link to an otherwise deletable file used to pass and would have
+    // trashed the target.
+    #[cfg(unix)]
+    #[test]
+    fn symlink_to_a_deletable_file_is_refused() {
+        let dir = tmp_dir();
+        let target = dir.join("real.bin");
+        fs::write(&target, [1u8; 64]).unwrap();
+        let link = dir.join("link.bin");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = DeletionEngine::preflight(&fingerprinted(link, 64), &Options::default()).unwrap_err();
+        assert!(err.contains("link"), "{}", err);
+        assert!(target.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn traversal_out_of_an_allowed_folder_is_refused() {
+        let it = item(PathBuf::from("/tmp/x/../../etc/hosts"), 0);
+        assert!(DeletionEngine::preflight(&it, &Options::default()).is_err());
     }
 
     #[test]

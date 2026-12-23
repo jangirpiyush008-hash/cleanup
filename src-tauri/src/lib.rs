@@ -1,10 +1,19 @@
 // Library entry — Tauri 2 convention is to expose a `run()` function that
 // the platform-specific `main.rs` calls.
 
+pub mod app_manager;
+pub mod assistant;
+pub mod automation;
 pub mod commands;
+pub mod commands_v4;
+pub mod developer;
 pub mod discovery;
+pub mod engine;
+pub mod history;
 pub mod install_location;
+pub mod maintenance;
 pub mod models;
+pub mod performance;
 pub mod platform;
 pub mod progress;
 pub mod safety;
@@ -33,6 +42,13 @@ pub fn run() {
                 Err(_) => progress::ProgressState::disabled(),
             };
             app.manage(state);
+            app.manage(match app.path().app_data_dir() {
+                Ok(dir) => history::HistoryState::open(&dir.join("operations.sqlite")),
+                Err(e) => history::HistoryState::disabled(&e.to_string()),
+            });
+            app.manage(performance::Sampler::default());
+            app.manage(commands_v4::Cache::default());
+            automation::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -72,6 +88,31 @@ pub fn run() {
             commands::companion_hide,
             commands::install_location,
             commands::move_to_applications,
+            // v4
+            commands_v4::history_sessions,
+            commands_v4::history_items,
+            commands_v4::history_restore,
+            commands_v4::history_totals,
+            commands_v4::history_clear,
+            commands_v4::storage_growth,
+            commands_v4::settings_get,
+            commands_v4::settings_set,
+            commands_v4::app_list,
+            commands_v4::app_details,
+            commands_v4::uninstall_plan,
+            commands_v4::homebrew_outdated,
+            commands_v4::duplicate_review,
+            commands_v4::image_preview,
+            commands_v4::developer_usage,
+            commands_v4::developer_artifacts,
+            commands_v4::developer_services,
+            commands_v4::performance_sample,
+            commands_v4::maintenance_catalog,
+            commands_v4::maintenance_run,
+            commands_v4::automation_status,
+            commands_v4::automation_set,
+            commands_v4::automation_seen,
+            commands_v4::assistant_ask,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mac Cleanup");

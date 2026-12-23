@@ -172,6 +172,29 @@ fn decode_native(_path: &Path) -> Decoded {
 }
 
 fn decode_rust(path: &Path) -> Decoded {
+    match load_rust(path) {
+        Some(img) => finish(&img, img.width(), img.height()),
+        None => Decoded::Failed,
+    }
+}
+
+/// A small JPEG for the review screen, made in memory and never stored.
+pub fn preview_jpeg(path: &Path, max_px: u32) -> Option<Vec<u8>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(target_os = "macos")]
+        let img = platform::imageio::thumbnail(path, max_px as _).map(|t| image::DynamicImage::ImageRgb8(t.image)).or_else(|| load_rust(path))?;
+        #[cfg(not(target_os = "macos"))]
+        let img = load_rust(path)?;
+        let small = if img.width().max(img.height()) > max_px { img.thumbnail(max_px, max_px) } else { img };
+        let mut out = std::io::Cursor::new(Vec::new());
+        small.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)).ok()?;
+        Some(out.into_inner())
+    }))
+    .ok()
+    .flatten()
+}
+
+fn load_rust(path: &Path) -> Option<image::DynamicImage> {
     use image::ImageDecoder;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(20_000);
@@ -181,20 +204,20 @@ fn decode_rust(path: &Path) -> Decoded {
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     let mut reader = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => r,
-        Err(_) => return Decoded::Failed,
+        Err(_) => return None,
     };
     reader.limits(limits);
     let mut decoder = match reader.into_decoder() {
         Ok(d) => d,
-        Err(_) => return Decoded::Failed,
+        Err(_) => return None,
     };
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = match image::DynamicImage::from_decoder(decoder) {
         Ok(i) => i,
-        Err(_) => return Decoded::Failed,
+        Err(_) => return None,
     };
     img.apply_orientation(orientation);
-    finish(&img, img.width(), img.height())
+    Some(img)
 }
 
 // ─── Collection ───────────────────────────────────────────────────
