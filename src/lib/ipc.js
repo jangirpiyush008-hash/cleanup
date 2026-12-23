@@ -74,6 +74,32 @@ export const api = {
   // v3.1.1: updates can't install into macOS's read-only App Translocation copy
   installLocation: () => invoke('install_location'),
   moveToApplications: () => invoke('move_to_applications'),
+  // v4: history and recovery, settings, apps, developer, performance, assistant
+  historySessions: (limit) => invoke('history_sessions', { limit }),
+  historyItems: (session) => invoke('history_items', { session }),
+  historyRestore: (item) => invoke('history_restore', { item }),
+  historyTotals: () => invoke('history_totals'),
+  historyClear: (what) => invoke('history_clear', { what }),
+  storageGrowth: (minDays) => invoke('storage_growth', { minDays }),
+  settings: () => invoke('settings_get'),
+  saveSettings: (settings) => invoke('settings_set', { settings }),
+  appList: () => invoke('app_list'),
+  appSignature: (path) => invoke('app_details', { path }),
+  uninstallPlan: (path) => invoke('uninstall_plan', { path }),
+  homebrewOutdated: () => invoke('homebrew_outdated'),
+  duplicateReview: (minSizeBytes, root) => invoke('duplicate_review', { minSizeBytes, root: root || null }),
+  imagePreview: (path) => invoke('image_preview', { path }),
+  developerUsage: () => invoke('developer_usage'),
+  developerArtifacts: () => invoke('developer_artifacts'),
+  developerServices: () => invoke('developer_services'),
+  performanceSample: () => invoke('performance_sample'),
+  maintenanceCatalog: () => invoke('maintenance_catalog'),
+  // The id is sent twice: the backend refuses unless the confirmation names the same task.
+  maintenanceRun: (id) => invoke('maintenance_run', { id, confirmed: id }),
+  automation: () => invoke('automation_status'),
+  saveAutomation: (settings) => invoke('automation_set', { settings }),
+  automationSeen: () => invoke('automation_seen'),
+  ask: (text, selected) => invoke('assistant_ask', { text, selected }),
 };
 
 /** Broadcast to every window (the MacBot companion listens). */

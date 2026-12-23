@@ -3,6 +3,26 @@
 Newest first. The section for a version becomes its GitHub release body
 and the "What's new" text in the in-app updater (scripts/release-notes.mjs).
 
+## 4.0.0
+
+**New**
+- App Manager: every app with the data it keeps, and an uninstall that lists each file for you to pick.
+- Duplicate Finder can now move extra copies to the Trash. One copy always stays.
+- Developer Center: storage by tool, build output in your projects, Docker and simulators.
+- Performance: processor, memory, disk, network, battery and heat, live.
+- System Maintenance: ten separate tasks, each with its own confirmation.
+- History lists every item and can put it back from the Trash.
+- Automation: optional reminders and reviews. They only report; nothing is cleaned on a schedule.
+- Assistant: ask about your storage in plain words. Runs on your Mac.
+- Search across everything MacBot has measured (⌘K).
+- Protection rules: choose folders and apps MacBot must never touch.
+
+**Better**
+- The same file found by two scanners is counted once.
+- Sizes are the space files really use on disk.
+- Items that can't be cleaned say why.
+- The storage map shows folders inside folders, file types, and what has grown.
+
 ## 3.1.1
 
 - In-app updates now work when Mac Cleaner was opened straight from a download or the disk image. macOS runs such apps from a temporary read-only copy, so the update couldn't be installed ("Read-only file system"). Mac Cleaner now spots this and offers **Move to Applications and reopen** in Settings → Updates.

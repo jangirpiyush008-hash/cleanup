@@ -361,7 +361,18 @@ fn reasons(p: &crate::performance::Sample) -> String {
         v.push("The startup disk is more than 95% full.".into());
     }
     if v.is_empty() {
-        "Right now I see no bottleneck: processor, memory pressure and temperature are fine. If it was slow a moment ago, open Performance and watch it happen. Cleaning caches does not make a Mac faster.".into()
+// Say only what was measured. A reading the system didn't give is
+        // "unknown", not "fine".
+        let mut fine = Vec::new();
+        let mut unknown = Vec::new();
+        for (known, name) in [(p.warmed_up, "processor"), (p.memory_pressure.is_some(), "memory pressure"), (p.thermal.is_some(), "temperature")] {
+            if known { fine.push(name) } else { unknown.push(name) }
+        }
+        let mut t = if fine.is_empty() { "I can't tell right now.".to_string() } else { format!("Right now I see no bottleneck. Checked and normal: {}.", fine.join(", ")) };
+        if !unknown.is_empty() {
+            t.push_str(&format!(" This system did not report: {}.", unknown.join(", ")));
+        }
+        t + " If it was slow a moment ago, open Performance and watch it happen. Cleaning caches does not make a Mac faster."
     } else {
         format!("{} Cleaning caches would not change that.", v.join(" "))
     }
@@ -447,9 +458,20 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_reading_is_not_called_normal() {
+        let mut p = crate::performance::Sampler::default().sample();
+        (p.warmed_up, p.cpu_total, p.memory_pressure, p.thermal) = (true, 5.0, Some("normal".into()), None);
+        (p.swap_used, p.volumes) = (0, vec![]);
+        let t = reasons(&p);
+        assert!(t.contains("normal: processor, memory pressure.") && t.contains("did not report: temperature."), "{}", t);
+    }
+
+    #[test]
     fn slow_answer_names_only_reported_causes() {
         let p = crate::performance::Sample { warmed_up: true, cpu_total: 95.0, ..Default::default() };
         assert!(reasons(&p).contains("95% busy"));
-        assert!(reasons(&Default::default()).contains("no bottleneck"));
+        let calm = crate::performance::Sample { warmed_up: true, memory_pressure: Some("normal".into()), thermal: Some("nominal".into()), ..Default::default() };
+        assert!(reasons(&calm).contains("no bottleneck"));
+        assert!(!reasons(&Default::default()).contains("no bottleneck"));
     }
 }

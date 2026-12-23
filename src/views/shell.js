@@ -3,35 +3,38 @@ import { html, raw } from '../lib/html.js';
 import { icon, logoMark } from '../brand/icons.js';
 
 export const NAV = [
-  { group: 'Overview', items: [
-    { route: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { group: 'MacBot', items: [
+    { route: 'dashboard', label: 'Overview', icon: 'dashboard' },
     { route: 'scan', label: 'Smart Scan', icon: 'scan', match: ['scan', 'results', 'review', 'cleaning', 'done'] },
     { route: 'cleanup-center', label: 'Cleanup Center', icon: 'sparkle' },
-  ] },
-  { group: 'Intelligence', items: [
-    { route: 'intel', label: 'Storage intelligence', icon: 'layers', match: ['intel', 'intel-cat', 'folder'] },
-    { route: 'system-data', label: 'System Data', icon: 'settings' },
-    { route: 'hidden', label: 'Hidden files', icon: 'eye' },
-    { route: 'app-storage', label: 'App storage', icon: 'apps' },
-    { route: 'drives', label: 'Drives', icon: 'drive' },
+    { route: 'assistant', label: 'Assistant', icon: 'chat' },
   ] },
   { group: 'Storage', items: [
-    { route: 'storage', label: 'Storage map', icon: 'treemap' },
+    { route: 'intel', label: 'Storage Explorer', icon: 'layers', match: ['intel', 'intel-cat', 'folder'] },
+    { route: 'storage', label: 'Folder map', icon: 'treemap' },
+    { route: 'growth', label: 'Growth', icon: 'plus' },
     { route: 'large', label: 'Large files', icon: 'fileBig' },
-    { route: 'duplicates', label: 'Duplicates', icon: 'copy' },
+    { route: 'duplicates', label: 'Duplicate Finder', icon: 'copy' },
     { route: 'media', label: 'Photos & media', icon: 'photo' },
+    { route: 'system-data', label: 'System Data', icon: 'settings' },
+    { route: 'hidden', label: 'Hidden files', icon: 'eye' },
+    { route: 'drives', label: 'Drives', icon: 'drive' },
   ] },
-  { group: 'Apps & data', items: [
-    { route: 'apps', label: 'Applications', icon: 'apps', match: ['apps', 'app'] },
+  { group: 'Apps', items: [
+    { route: 'apps', label: 'App Manager', icon: 'apps', match: ['apps', 'app', 'app-data', 'uninstall'] },
+    { route: 'app-storage', label: 'App storage', icon: 'folder' },
+    { route: 'developer', label: 'Developer Center', icon: 'code' },
+    { route: 'browsers', label: 'Browsers', icon: 'globe' },
     { route: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
     { route: 'messaging', label: 'Messaging', icon: 'messages' },
-    { route: 'browsers', label: 'Browsers', icon: 'globe' },
-    { route: 'developer', label: 'Developer', icon: 'code' },
   ] },
-  { group: 'Safety', items: [
+  { group: 'System', items: [
+    { route: 'performance', label: 'Performance', icon: 'bolt' },
+    { route: 'maintenance', label: 'System Maintenance', icon: 'restore' },
+    { route: 'automation', label: 'Automation', icon: 'clock' },
+    { route: 'history', label: 'History', icon: 'history' },
     { route: 'permissions', label: 'Permissions', icon: 'key' },
-    { route: 'coverage', label: 'Scan coverage', icon: 'eye' },
-    { route: 'history', label: 'Activity', icon: 'history' },
+    { route: 'coverage', label: 'Scan coverage', icon: 'shieldCheck' },
   ] },
 ];
 
@@ -42,10 +45,11 @@ export function shell() {
       <div class="sidebar__brand" data-tauri-drag-region>
         ${raw(logoMark(26))}
         <div>
-          <div class="sidebar__name">Mac Cleaner</div>
+          <div class="sidebar__name">MacBot</div>
           <div class="sidebar__tag">Local · read-only scan</div>
         </div>
       </div>
+      <button class="nav-search" data-action="go" data-route="search" aria-keyshortcuts="Meta+K">${raw(icon('search', 'icon icon--sm'))}<span>Search</span><kbd>⌘K</kbd></button>
       <nav class="sidebar__nav" id="nav"></nav>
       <div class="sidebar__foot" id="nav-foot"></div>
     </aside>
@@ -71,10 +75,10 @@ export function nav(route, ctx) {
     nav: NAV.map((g) => html`
       <div class="nav-group">
         <div class="nav-group__label">${g.group}</div>
-        ${g.items.map((it) => link(it, it.route === 'scan' ? scanBadge : ''))}
+        ${g.items.map((it) => link(it, it.route === 'scan' ? scanBadge : it.route === 'automation' && ctx.notices ? html`<span class="nav-item__meta" title="New reports">${ctx.notices}</span>` : ''))}
       </div>`),
     foot: html`
-      ${link({ route: 'robot', label: 'MacBot', icon: 'robot' }, ctx.level ? html`<span class="nav-item__meta">Lv ${ctx.level}</span>` : '')}
+      ${link({ route: 'robot', label: 'My MacBot', icon: 'robot' }, ctx.level ? html`<span class="nav-item__meta">Lv ${ctx.level}</span>` : '')}
       ${link({ route: 'settings', label: 'Settings', icon: 'settings' })}`,
   };
 }

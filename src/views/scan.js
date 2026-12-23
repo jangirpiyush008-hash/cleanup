@@ -8,6 +8,9 @@ import * as fmt from '../lib/fmt.js';
 import { pageHead } from './shell.js';
 import { modeLabel } from './home.js';
 import { liveDiscovery } from './intel.js';
+import { active, getSet, selected, canSelect, onDisk, total } from '../lib/sets.js';
+import { collect, filter, options } from '../lib/search.js';
+import { search, select } from './parts.js';
 
 const MODES = [
   { id: 'quick', icon: 'bolt', title: 'Quick', detail: 'Browser caches, npm, temp files and logs. Seconds.' },
@@ -121,9 +124,13 @@ export function results(S) {
   if (!r) return noResults();
   const tot = { 'safe-to-clean': 0, review: 0, protected: 0 };
   const cnt = { 'safe-to-clean': 0, review: 0, protected: 0 };
-  for (const i of r.items) { tot[i.risk] += i.size; cnt[i.risk]++; }
-  const selectable = r.items.filter((i) => i.risk !== 'protected');
-  const protectedItems = r.items.filter((i) => i.risk === 'protected');
+  for (const i of r.items) { tot[i.risk] += onDisk(i); cnt[i.risk]++; }
+  const shown = visibleItems(S);
+  const f = S.resFilter;
+  const filtering = f.q || f.risk || f.scanner || f.minSize || f.age;
+  const selectable = shown.filter((i) => i.risk !== 'protected');
+  const protectedItems = shown.filter((i) => i.risk === 'protected');
+  const safeShown = selectable.filter((i) => i.risk === 'safe-to-clean' && canSelect(i));
   const groups = {};
   for (const i of selectable) (groups[i.category] ||= []).push(i);
   const order = Object.entries(groups).sort((a, b) => sum(b[1]) - sum(a[1]));
@@ -144,9 +151,20 @@ export function results(S) {
       ${summaryTile('protected', 'Protected', tot.protected, cnt.protected, 'Personal data. Shown, never cleaned.')}
     </div>
 
+    ${r.items.length ? html`
+      <section class="card card--pad toolbar">
+        ${search('res-q', f.q, 'Filter these results')}
+        ${select('Risk', 'res-risk', f.risk, [['', 'Any risk'], ['safe-to-clean', 'Safe'], ['review', 'Review'], ['protected', 'Protected']])}
+        ${select('Size', 'res-minSize', f.minSize, [['0', 'Any size'], [String(10 * 1024 ** 2), 'Over 10 MB'], [String(100 * 1024 ** 2), 'Over 100 MB'], [String(1024 ** 3), 'Over 1 GB']])}
+        ${select('Age', 'res-age', f.age, [['0', 'Any age'], ['30', 'Older than 30 days'], ['180', 'Older than 6 months']])}
+        ${select('Scanner', 'res-scanner', f.scanner, [['', 'Any scanner'], ...options(r.items, 'scanner').map((x) => [x, x])])}
+        ${filtering ? html`<button class="btn btn--ghost btn--sm" data-action="res-clear">Clear filters</button>` : ''}
+      </section>
+      ${filtering && !shown.length ? html`<div class="card empty"><div class="empty__title">No results match</div><div>Clear a filter to see more.</div></div>` : ''}` : ''}
+
     ${order.length ? html`
       <div class="results-tools">
-        <button class="btn btn--secondary btn--sm" data-action="select-safe" ${cnt['safe-to-clean'] ? '' : raw('disabled')}>Select all “safe”</button>
+        <button class="btn btn--secondary btn--sm" data-action="select-safe" ${safeShown.length ? '' : raw('disabled')}>${filtering ? 'Select the safe ones shown' : 'Select all “safe”'}</button>
         ${S.selection.size ? html`<button class="btn btn--ghost btn--sm" data-action="clear-selection">Clear selection</button>` : ''}
         <span class="subtle">Review items are never bulk-selected.</span>
       </div>
@@ -162,7 +180,7 @@ export function results(S) {
         </div>
         <p class="protected-card__lead subtle">Chats, photo libraries, large personal files and anything MacBot isn’t sure about. Mac Cleaner never deletes these; open them in Finder if you want to manage them yourself.</p>
         <div class="list">
-          ${protectedItems.sort((a, b) => b.size - a.size).slice(0, S.showAllProtected ? 500 : 6).map((i) => itemRow(S, i, false))}
+          ${protectedItems.sort((a, b) => onDisk(b) - onDisk(a)).slice(0, S.showAllProtected ? 500 : 6).map((i) => itemRow(S, i, false))}
         </div>
         ${protectedItems.length > 6 && !S.showAllProtected ? html`<div class="card-foot"><button class="btn btn--ghost btn--sm" data-action="show-all-protected">Show all ${protectedItems.length}</button></div>` : ''}
       </section>` : ''}
@@ -181,6 +199,14 @@ export function results(S) {
     </div>`;
 }
 
+/** Scan items that pass the results filter. */
+export function visibleItems(S) {
+  if (!S.report) return [];
+  const only = { report: S.report, sets: {}, data: {} };
+  const ids = new Set(filter(collect(only), { ...S.resFilter, minSize: Number(S.resFilter.minSize), age: Number(S.resFilter.age) }).map((e) => e.id));
+  return S.report.items.filter((i) => ids.has(i.id));
+}
+
 function noResults() {
   return html`
     ${pageHead({ eyebrow: 'Smart Scan', title: 'No results yet' })}
@@ -191,7 +217,7 @@ function noResults() {
     </div>`;
 }
 
-const sum = (items) => items.reduce((a, i) => a + i.size, 0);
+const sum = total;
 
 function summaryTile(kind, label, bytes, n, hint) {
   const [num, unit] = fmt.bytesParts(bytes);
@@ -207,12 +233,13 @@ function group(S, cat, items) {
   const c = fmt.CATEGORY[cat] || { label: cat, icon: 'file' };
   const open = S.expanded.has(cat);
   const nSel = items.filter((i) => S.selection.has(i.id)).length;
-  const allSel = nSel === items.length;
-  items = [...items].sort((a, b) => b.size - a.size);
+  const can = items.filter(canSelect).length;
+  const allSel = can > 0 && nSel === can;
+  items = [...items].sort((a, b) => onDisk(b) - onDisk(a));
   return html`
     <section class="card group ${open ? 'is-open' : ''}">
       <div class="group__head">
-        <input type="checkbox" class="check" aria-label="Select all ${c.label}" data-action="toggle-group" data-cat="${cat}"
+        <input type="checkbox" class="check" aria-label="Select all ${c.label}" data-action="toggle-group" data-cat="${cat}" ${can ? '' : raw('disabled')}
           ${allSel ? raw('checked') : ''} ${nSel && !allSel ? raw('data-indeterminate="1"') : ''}>
         <button class="group__toggle" data-action="toggle-expand" data-cat="${cat}" aria-expanded="${open}">
           <span class="group__icon">${raw(icon(c.icon))}</span>
@@ -226,50 +253,58 @@ function group(S, cat, items) {
     </section>`;
 }
 
-export function itemRow(S, i, selectable) {
+export function itemRow(S, i, selectable, setKey = 'scan') {
   const risk = fmt.RISK[i.risk] || { label: i.risk, badge: 'protected' };
-  const checked = S.selection.has(i.id);
+  const ok = selectable && canSelect(i);
+  const checked = ok && getSet(S, setKey).sel.has(i.id);
+  const why = i.skip_reason || (i.risk === 'protected' ? 'Protected' : 'It could not be identified well enough to move safely.');
+  const facts = [i.app, i.scanner && `Found by ${i.scanner}${i.also_found_by?.length ? ` and ${i.also_found_by.length} more` : ''}`, i.modified && `changed ${fmt.agoSecs(i.modified)}`,
+    i.allocated != null && Math.abs(i.allocated - i.size) > 1024 ** 2 && `${fmt.bytes(i.size)} of content`].filter(Boolean);
   return html`
     <div class="row item ${checked ? 'is-selected' : ''}">
-      ${selectable && i.risk !== 'protected'
-        ? html`<input type="checkbox" class="check" data-action="toggle-item" data-id="${i.id}" aria-label="Select ${i.display_name}" ${checked ? raw('checked') : ''}>`
-        : html`<span class="item__lock" title="Protected — cannot be selected">${raw(icon('lock', 'icon icon--sm'))}</span>`}
+      ${ok
+        ? html`<input type="checkbox" class="check" data-action="toggle-item" data-set="${setKey}" data-id="${i.id}" aria-label="Select ${i.display_name}" ${checked ? raw('checked') : ''}>`
+        : html`<span class="item__lock" title="${why}">${raw(icon('lock', 'icon icon--sm'))}</span>`}
       <div class="item__main">
         <div class="item__name">${i.display_name}
           ${i.requires_app_closed ? html`<span class="badge badge--review badge--plain">Quit ${i.requires_app_closed} first</span>` : ''}
+          ${i.incomplete ? html`<span class="badge badge--review badge--plain">Partly read, real size is larger</span>` : ''}
         </div>
         <div class="item__path mono" title="${i.path}">${fmt.shortPath(i.path, S.meta?.home, 78)}</div>
         ${i.explanation ? html`<div class="item__why subtle">${i.explanation}</div>` : ''}
+        ${selectable && !ok ? html`<div class="item__why subtle">Can’t be selected: ${why}</div>` : ''}
+        ${facts.length ? html`<div class="item__facts subtle">${facts.join(' · ')}</div>` : ''}
       </div>
       <span class="badge badge--${risk.badge}">${risk.label}</span>
-      <span class="item__size num">${fmt.bytes(i.size)}</span>
+      <span class="item__size num">${fmt.bytes(onDisk(i))}</span>
       <button class="btn btn--ghost btn--icon btn--sm" data-action="reveal" data-path="${i.path}" title="Show in Finder" aria-label="Show ${i.display_name} in Finder">${raw(icon('external', 'icon icon--sm'))}</button>
     </div>`;
 }
 
 // ─── Review ───────────────────────────────────────────────────────
 export function review(S) {
-  const items = S.report ? S.report.items.filter((i) => S.selection.has(i.id)) : [];
-  if (!items.length) return noSelection();
-  const total = sum(items);
+  const set = active(S);
+  const items = selected(set);
+  if (!items.length) return noSelection(set.back);
+  const bytes = sum(items);
   const running = items.filter((i) => i.requires_app_closed && S.appsRunning[i.requires_app_closed]);
   const pf = S.preflight;
   const pfMap = new Map((pf?.verdicts || []).map((v) => [v.item.id, v]));
 
   return html`
     ${pageHead({
-      eyebrow: 'Review',
+      eyebrow: set.key === 'scan' ? 'Review' : `Review · ${set.title}`,
       title: `Move ${fmt.count(items.length, 'item')} to the Trash?`,
       sub: 'Check the list. Each item is re-verified on disk right before it moves; anything that changed since the scan is skipped.',
-      actions: html`<button class="btn btn--ghost" data-action="go" data-route="results">${raw(icon('arrowLeft', 'icon icon--sm'))} Back to results</button>`,
+      actions: html`<button class="btn btn--ghost" data-action="go" data-route="${set.back}">${raw(icon('arrowLeft', 'icon icon--sm'))} Back</button>`,
     })}
 
     <section class="review-top card">
       <div class="review-top__robot" data-robot-slot data-robot-state="awaiting"></div>
       <div class="review-top__body">
-        <div class="stat-big"><span class="num">${fmt.bytesParts(total)[0]}</span><span class="stat-big__unit">${fmt.bytesParts(total)[1]} selected</span></div>
+        <div class="stat-big"><span class="num">${fmt.bytesParts(bytes)[0]}</span><span class="stat-big__unit">${fmt.bytesParts(bytes)[1]} selected</span></div>
         <ul class="review-facts">
-          <li>${raw(icon('restore', 'icon icon--sm'))} Items go to the Trash. You can put them back until you empty it.</li>
+          <li>${raw(icon('restore', 'icon icon--sm'))} Items go to the Trash. History can put them back until you empty it.</li>
           <li>${raw(icon('shieldCheck', 'icon icon--sm'))} Protected paths are checked again at the moment of moving.</li>
           ${running.length ? html`<li class="warn">${raw(icon('alert', 'icon icon--sm'))} Quit ${[...new Set(running.map((i) => i.requires_app_closed))].join(', ')} first — ${fmt.count(running.length, 'item')} belong to a running app.</li>` : ''}
         </ul>
@@ -287,7 +322,7 @@ export function review(S) {
 
     <section class="card">
       <div class="list">
-        ${items.sort((a, b) => b.size - a.size).map((i) => {
+        ${items.sort((a, b) => onDisk(b) - onDisk(a)).map((i) => {
           const v = pfMap.get(i.id);
           return html`
             <div class="row item item--review">
@@ -298,7 +333,7 @@ export function review(S) {
                 <div class="item__why subtle">${i.recovery || i.explanation}</div>
                 ${v ? html`<div class="verdict ${v.would_move ? 'verdict--ok' : 'verdict--no'}">${raw(icon(v.would_move ? 'check' : 'x', 'icon icon--sm'))} ${v.would_move ? 'Passes every safety check' : v.reason}</div>` : ''}
               </div>
-              <span class="item__size num">${fmt.bytes(i.size)}</span>
+              <span class="item__size num">${fmt.bytes(onDisk(i))}</span>
               <button class="btn btn--ghost btn--icon btn--sm" data-action="deselect" data-id="${i.id}" title="Remove from selection" aria-label="Remove ${i.display_name} from selection">${raw(icon('x', 'icon icon--sm'))}</button>
             </div>`;
         })}
@@ -306,22 +341,23 @@ export function review(S) {
     </section>`;
 }
 
-function noSelection() {
+function noSelection(back = 'results') {
   return html`
     ${pageHead({ eyebrow: 'Review', title: 'Nothing selected' })}
-    <div class="card empty"><div class="empty__title">Pick items on the results screen first</div>
-      <button class="btn btn--secondary" data-action="go" data-route="results">Back to results</button></div>`;
+    <div class="card empty"><div class="empty__title">Pick some items first</div>
+      <button class="btn btn--secondary" data-action="go" data-route="${back}">Go back</button></div>`;
 }
 
 export function confirmModal(S) {
-  const items = S.report.items.filter((i) => S.selection.has(i.id));
+  const items = selected(active(S));
   return html`
     <div class="scrim" data-action="close-modal" data-self="1">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
         <div class="modal__icon">${raw(icon('trash', 'icon icon--lg'))}</div>
         <h2 class="modal__title" id="confirm-title">Move ${fmt.count(items.length, 'item')} to the Trash?</h2>
         <div class="modal__body">
-          <p><b class="num">${fmt.bytes(sum(items))}</b> will move to the Trash. Nothing is permanently deleted — restore anything from the Trash until you empty it.</p>
+          <p><b class="num">${fmt.bytes(sum(items))}</b> will move to the Trash. Nothing is permanently deleted: you can put items back from History until you empty the Trash, and the space is only free after that.</p>
+          <ul class="modal__list">${items.slice(0, 5).map((i) => html`<li>${i.display_name} <span class="subtle num">${fmt.bytes(onDisk(i))}</span></li>`)}${items.length > 5 ? html`<li class="subtle">and ${items.length - 5} more</li>` : ''}</ul>
         </div>
         <div class="modal__actions">
           <button class="btn btn--secondary" data-action="close-modal" autofocus>Cancel</button>
@@ -363,7 +399,7 @@ export function done(S) {
         <div class="eyebrow">${ok ? 'Cleanup complete' : 'Nothing was moved'}</div>
         <div class="done__big"><span class="num">${num}</span><span>${unit}</span></div>
         <p class="muted">${ok
-          ? html`moved to the Trash. Your disk now has <b>${fmt.bytes(s.volume_free_after)}</b> free.`
+          ? html`moved to the Trash. The space is free once you empty it; right now your disk has <b>${fmt.bytes(s.volume_free_after)}</b> free.`
           : 'Every item was skipped or failed a safety check. Your files are untouched.'}</p>
         <div class="done__counts">
           <span class="badge badge--safe">${moved.length} moved</span>
@@ -371,7 +407,7 @@ export function done(S) {
           ${failed.length ? html`<span class="badge badge--danger">${failed.length} failed</span>` : ''}
         </div>
         <div class="done__actions">
-          ${ok ? html`<button class="btn btn--secondary" data-action="open-trash">${raw(icon('trash', 'icon icon--sm'))} Open Trash</button>` : ''}
+          ${ok ? html`<button class="btn btn--secondary" data-action="open-trash">${raw(icon('trash', 'icon icon--sm'))} Open Trash</button><button class="btn btn--ghost" data-action="go" data-route="history">See in History</button>` : ''}
           <button class="btn btn--primary" data-action="go" data-route="dashboard">Done</button>
         </div>
       </div>

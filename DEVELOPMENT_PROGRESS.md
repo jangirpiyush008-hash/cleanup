@@ -4,6 +4,22 @@ Living document. Each phase appends here. Nothing is marked "done" without a tes
 
 ---
 
+## v4.0.0 — MacBot 4 (2026-12-23, branch `claude/macbot-v4`)
+
+- Backend: authorizer, transactional engine, history with restore, protection
+  rules, wider scan with overlap removal, App Manager, Developer Center,
+  Performance, Maintenance, Automation, Assistant.
+- Screens for all of it, on the existing design system. One selection model
+  (`src/lib/sets.js`) serves scans, uninstalls, build output and duplicates.
+- Bug found by a test: the duplicate review list was always empty, because it
+  waited for a comparison that only happens at removal time. Fixed.
+- **Not done:** no macOS run of any kind. CI for real Macs is written
+  (`.github/workflows/ci.yml`) but has never started.
+- Don't merge to `main` before those runs pass: a push to `main` publishes a
+  release to everyone.
+
+---
+
 ## Phase 1 — Repository & Security Audit ✅ (in progress)
 
 **Date started:** 2026-12-15

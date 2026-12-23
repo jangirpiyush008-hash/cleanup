@@ -2,11 +2,11 @@
 import { html, raw } from '../lib/html.js';
 import { icon } from '../brand/icons.js';
 import * as fmt from '../lib/fmt.js';
-import * as activity from '../lib/activity.js';
 import { EXPRESSIONS } from '../brand/robot/robot.js';
 import { pageHead, loadState } from './shell.js';
-import { permBadge, activityList, modeLabel, categoryBars } from './home.js';
+import { permBadge, modeLabel } from './home.js';
 import { locationCoverage } from './intel.js';
+import { rules } from './records.js';
 
 // ─── Permissions ──────────────────────────────────────────────────
 export function permissions(S) {
@@ -52,6 +52,8 @@ export function coverage(S) {
   const total = c.paths_inspected + c.paths_skipped_permission + c.paths_skipped_other;
   const seg = (v, cls, label) => (v > 0 ? html`<span class="stack__seg stack__seg--${cls}" data-css="width:${fmt.pct(v, total).toFixed(2)}%" title="${label}: ${v.toLocaleString()}"></span>` : '');
   const byScanner = {};
+  const found = {};
+  for (const i of r.items) { const f = (found[i.scanner] ||= { n: 0, bytes: 0, partial: 0 }); f.n++; f.bytes += i.allocated ?? i.size; if (i.incomplete) f.partial++; }
   for (const e of r.errors) (byScanner[e.scanner] ||= []).push(e);
   return html`
     ${head}
@@ -74,7 +76,8 @@ export function coverage(S) {
       <div class="card-head card-head--pad"><h3>Scanners</h3><span class="subtle">${c.scanners_run.length} ran</span></div>
       <div class="list">${c.scanners_run.map((name) => {
         const errs = byScanner[name] || [];
-        return html`<div class="row cov-row">${raw(icon(errs.length ? 'info' : 'check', `icon icon--sm ${errs.length ? 'cov-row--warn' : 'scan-log__ok'}`))}<span>${name}</span><span class="subtle">${errs.length ? `${errs.length} location${errs.length === 1 ? '' : 's'} not read` : 'complete'}</span></div>`;
+        const f = found[name];
+        return html`<div class="row cov-row">${raw(icon(errs.length ? 'info' : 'check', `icon icon--sm ${errs.length ? 'cov-row--warn' : 'scan-log__ok'}`))}<span>${name}</span><span class="subtle num">${[f ? `${fmt.count(f.n, 'item')}, ${fmt.bytes(f.bytes)}` : 'nothing found', f?.partial ? `${f.partial} partly read` : '', errs.length ? `${fmt.count(errs.length, 'location')} not read` : ''].filter(Boolean).join(' · ')}</span></div>`;
       })}</div>
     </section>
     ${r.errors.length ? html`
@@ -83,23 +86,6 @@ export function coverage(S) {
         <div class="list">${r.errors.slice(0, 300).map((e) => html`<div class="row skipped__row"><span class="mono">${fmt.shortPath(e.path, S.meta?.home, 70)}</span><span class="subtle">${e.scanner} — ${e.reason}</span></div>`)}</div>
       </section>` : ''}
     ${locationCoverage(S)}`;
-}
-
-// ─── History ──────────────────────────────────────────────────────
-export function history(S) {
-  const s = activity.stats(S.activity);
-  return html`
-    ${pageHead({ eyebrow: 'Activity', title: 'History', sub: 'Every scan, dry run and cleanup on this Mac. Stored locally; never sent anywhere.',
-      actions: S.activity.length ? html`<button class="btn btn--ghost" data-action="clear-history">Clear log</button>` : '' })}
-    <div class="storage-stats">
-      <div class="card card--pad mini-stat"><span class="subtle">Scans</span><b class="num">${s.scans}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Cleanups</span><b class="num">${s.cleanups}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Items moved to Trash</span><b class="num">${s.itemsMoved.toLocaleString()}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Space reclaimed</span><b class="num">${fmt.bytes(s.reclaimed)}</b></div>
-    </div>
-    <section class="card card--pad">${activityList(S.activity)}</section>
-    ${S.lastScan?.byCategory && Object.keys(S.lastScan.byCategory).length ? html`
-      <section class="card card--pad"><div class="card-head"><h3>Last scan by category</h3><span class="subtle">${fmt.dateTime(S.lastScan.at)}</span></div>${categoryBars(S.lastScan.byCategory, 10)}</section>` : ''}`;
 }
 
 // ─── Settings ─────────────────────────────────────────────────────
@@ -165,12 +151,13 @@ export function settings(S) {
       <div class="eyebrow">About</div>
       <p><b>Mac Cleaner</b> ${m.version ? `v${m.version}` : ''} · ${m.platform || ''} ${m.arch || ''} · ${m.scanner_count || '—'} scanners</p>
       <ul class="about__promises">
-        <li>${raw(icon('wifiOff', 'icon icon--sm'))} No network access except for update checks and download. No account, no telemetry.</li>
+        <li>${raw(icon('wifiOff', 'icon icon--sm'))} MacBot only goes online for update checks and downloads. No account, no telemetry.</li>
         <li>${raw(icon('eye', 'icon icon--sm'))} Scans are read-only.</li>
-        <li>${raw(icon('trash', 'icon icon--sm'))} Cleanup only moves to the Trash, after you confirm.</li>
+        <li>${raw(icon('trash', 'icon icon--sm'))} Cleanup only moves to the Trash, after you confirm. Maintenance tasks that can’t be undone say so.</li>
         <li>${raw(icon('lock', 'icon icon--sm'))} No administrator password, ever.</li>
       </ul>
     </section>
+    ${rules(S)}
     ${updateCenter(S)}
 `;
 }

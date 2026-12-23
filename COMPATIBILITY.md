@@ -1,4 +1,4 @@
-# Mac Cleaner — compatibility matrix (v3.1.0)
+# Mac Cleaner — compatibility matrix (v4.0.0)
 
 What "supported" means here: the build targets it, and the code paths for it
 exist. The **Verified** column says how far each claim has actually been
@@ -7,6 +7,10 @@ used.
 
 Legend — **Hardware**: ran on that real Mac. **Built**: compiled and
 type-checked for that target, not run. **Pending**: needs a real Mac test.
+
+**4.0.0 has not run on any Mac yet.** Its macOS code is type-checked from
+Linux only. The first push of this branch starts the tests in
+`.github/workflows/ci.yml` on Apple silicon and Intel runners.
 
 ## Operating system
 

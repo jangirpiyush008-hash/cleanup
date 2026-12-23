@@ -1,6 +1,6 @@
 [package]
 name = "maccleanup"
-version = "3.1.1"
+version = "4.0.0"
 description = "Safe local disk cleanup for Mac and Windows"
 authors = ["StackPicks"]
 edition = "2021"

@@ -73,11 +73,16 @@ You (the receiving Claude) are picking up a shipped product. Read this document 
 | 3.0.2 | **In-app updater** via `tauri-plugin-updater` + signed `latest.json` | ✅ | `cd0b14f`, `d701c1e`, `9db7e85` |
 | 4b | Windows app inventory | 🟡 **deferred** (Windows not shipping) |
 | 6b | Per-cookie expired/active analysis | 🟡 **deferred** (would need SQLite open on Cookies files) |
+| v4 | MacBot 4: safety engine, App Manager, Developer Center, Performance, Maintenance, Automation, Assistant, History, Search | 🟡 built; **never run on a Mac** — see `ARCHITECTURE_V4.md` |
 | v3.1 | True full-system deep scan + file-level WhatsApp explorer + per-app vendor scanners (Spotify, Steam, Adobe, Claude, Office, …) + 4-bucket cleanup center + treemap UI | ⏳ **See `AUDIT_V3_1.md` for the scanner coverage matrix + prioritised backlog** |
 
 ---
 
 ## 4. Current architecture — what you're working inside
+
+> v4: read `ARCHITECTURE_V4.md` first. The lists below describe v3.1.
+> Every removal goes through `safety/authorize.rs` and `engine.rs`; new
+> cleanup features add a `CandidateSet`, never another way to delete.
 
 ### Backend (Rust, Tauri 2)
 ```

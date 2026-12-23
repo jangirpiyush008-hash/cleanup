@@ -6,6 +6,8 @@ import { icon } from '../brand/icons.js';
 import * as fmt from '../lib/fmt.js';
 import { pageHead, loadState } from './shell.js';
 import { itemRow } from './scan.js';
+import { dupGroups } from './manage.js';
+import { seg } from './parts.js';
 
 const CLASS_BADGE = { protected: ['protected', 'Protected'], review: ['review', 'Review'], safe: ['safe', 'Safe'] };
 const classBadge = (c) => { const [b, l] = CLASS_BADGE[c] || ['protected', c]; return html`<span class="badge badge--${b}">${l}</span>`; };
@@ -87,6 +89,20 @@ function squarify(items, x, y, w, h) {
   }
 }
 
+/** Add one level of folders inside each large enough tile. */
+function nested(tiles) {
+  const out = [];
+  for (const t of tiles) {
+    out.push(t);
+    const kids = (t.node.children || []).filter((c) => c.allocated_bytes > 0).sort((a, b) => b.allocated_bytes - a.allocated_bytes);
+    if (t.w < 150 || t.h < 120 || !kids.length) continue;
+    // The strip on top keeps the folder's own name; tiles inside keep the parent's scale.
+    const inner = squarify(kids.map((c) => ({ value: c.allocated_bytes, node: c })), t.x + 6, t.y + 44, t.w - 12, t.h - 50);
+    out.push(...inner.filter((c) => c.w > 24 && c.h > 18).map((c) => ({ ...c, sub: true })));
+  }
+  return out;
+}
+
 const KIND_ICON = { directory: 'folder', file: 'file', package: 'apps', 'mount-point': 'drive', aggregate: 'layers', other: 'file' };
 
 export function storage(S) {
@@ -118,12 +134,12 @@ export function storage(S) {
     ${r.cancelled ? html`<div class="note note--warn">${raw(icon('info', 'icon icon--sm'))}<div>This map was stopped early; sizes may be low.</div></div>` : ''}
     <section class="card treemap-card">
       <div class="treemap" role="list" aria-label="Largest items in this folder">
-        ${tiles.map((t) => {
+        ${nested(tiles).map((t) => {
           const n = t.node;
-          const big = t.w > 90 && t.h > 44;
+          const big = t.w > 90 && t.h > (t.sub ? 34 : 44);
           const drill = n.kind === 'directory';
           return html`
-            <button class="tm ${drill ? 'tm--dir' : ''} tm--${n.kind}" role="listitem"
+            <button class="tm ${drill ? 'tm--dir' : ''} ${t.sub ? 'tm--sub' : ''} tm--${n.kind}" role="listitem"
               data-css="left:${(t.x / W * 100).toFixed(3)}%;top:${(t.y / H * 100).toFixed(3)}%;width:${(t.w / W * 100).toFixed(3)}%;height:${(t.h / H * 100).toFixed(3)}%;--share:${(n.allocated_bytes / total).toFixed(3)}"
               data-action="${drill ? 'storage-open' : 'reveal'}" data-path="${n.path}"
               title="${n.name} — ${fmt.bytes(n.allocated_bytes)}${n.incomplete ? ' (partial)' : ''}">
@@ -195,7 +211,7 @@ export function duplicates(S) {
   const tab = S.dupTab;
   const head = pageHead({
     eyebrow: 'Duplicates', title: tab === 'exact' ? 'Identical files' : 'Similar photos',
-    sub: html`${tab === 'exact' ? 'Matched by size, then content hash, then byte-for-byte comparison. MacBot suggests which copy to keep; you decide.' : 'Visually similar images (resized, re-saved or lightly edited). Suggestions only — similar is not identical.'}
+    sub: html`${tab === 'exact' ? 'Matched by size, then by content. MacBot suggests which copy to keep; you decide.' : 'Visually similar images (resized, re-saved or lightly edited). Suggestions only — similar is not identical.'}
       <span class="where">Looking in <b>${S.dupRoot ? html`<span class="mono">${placeLabel(S.dupRoot, S)}</span>` : 'Downloads, Desktop, Documents, Pictures, Movies and Music'}</b></span>`,
     actions: html`<div class="seg" role="tablist">
       <button class="seg__btn" role="tab" aria-selected="${tab === 'exact'}" data-action="dup-tab" data-tab="exact">Identical</button>
@@ -206,9 +222,10 @@ export function duplicates(S) {
     ${reloadBtn(tab === 'exact' ? 'duplicates' : 'near')}`,
   });
   const slot = tab === 'exact' ? S.data.duplicates : S.data.near;
+  const level = tab === 'similar' ? html`<div class="toolbar"><span class="subtle">How alike</span>${seg('How alike', 'near-level', S.nearLevel, [[2, 'Nearly the same'], [6, 'Similar'], [12, 'Loosely similar']])}</div>` : '';
   const st = loadState(slot, { what: tab === 'exact' ? 'files for duplicates' : 'photos' });
-  if (st) return html`${head}${st}`;
-  const r = slot.data;
+  if (st) return html`${head}${level}${st}`;
+  const r = tab === 'exact' ? slot.data.report : slot.data;
   const groups = r.groups || [];
   const statBlock = tab === 'exact'
     ? html`<div class="storage-stats">
@@ -224,10 +241,10 @@ export function duplicates(S) {
         <div class="card card--pad mini-stat"><span class="subtle">Potential space</span><b class="num">${fmt.bytes(r.stats.potential_bytes)}</b></div>
       </div>`;
   return html`
-    ${head}${statBlock}
+    ${head}${level}${statBlock}
     ${r.roots?.some((x) => x.status !== 'scanned') ? html`<div class="note">${raw(icon('info', 'icon icon--sm'))}<div>Folders not read: ${r.roots.filter((x) => x.status !== 'scanned').map((x) => `${x.label} (${x.status})`).join(', ')}.</div></div>` : ''}
-    ${groups.length ? groups.slice(0, 60).map((g) => dupGroup(S, g, tab)) : html`<div class="card empty"><div class="empty__title">No ${tab === 'exact' ? 'duplicates' : 'similar photos'} found</div><div>Nothing matched in the folders MacBot checked.</div></div>`}
-    ${groups.length > 60 || r.groups_truncated ? html`<p class="subtle center">Showing the ${Math.min(60, groups.length)} largest groups.</p>` : ''}`;
+    ${groups.length && tab === 'exact' ? dupGroups(S, r) : groups.length ? groups.slice(0, 60).map((g) => dupGroup(S, g, tab)) : html`<div class="card empty"><div class="empty__title">No ${tab === 'exact' ? 'duplicates' : 'similar photos'} found</div><div>Nothing matched in the folders MacBot checked.</div></div>`}
+    ${tab === 'similar' && (groups.length > 60 || r.groups_truncated) ? html`<p class="subtle center">Showing the ${Math.min(60, groups.length)} largest groups.</p>` : ''}`;
 }
 
 function dupGroup(S, g, tab) {
@@ -241,8 +258,8 @@ function dupGroup(S, g, tab) {
       </div>
       <div class="list">
         ${g.files.map((f, i) => html`
-          <div class="row item">
-            <span class="dup__keep">${i === keep ? html`<span class="badge badge--accent badge--plain">Keep</span>` : ''}</span>
+          <div class="row item item--near">
+            <span class="thumb" data-preview="${f.path}"></span><span class="dup__keep">${i === keep ? html`<span class="badge badge--accent badge--plain">Keep</span>` : ''}</span>
             <div class="item__main">
               <div class="item__name">${f.path.split(/[\\/]/).pop()}${tab === 'similar' ? html` <span class="subtle">${f.width}×${f.height} · ${f.format}</span>` : ''}</div>
               <div class="item__path mono" title="${f.path}">${fmt.shortPath(f.path, home(S), 74)}</div>
@@ -302,40 +319,13 @@ export function media(S) {
 }
 
 // ─── Applications ─────────────────────────────────────────────────
-export function apps(S) {
-  const slot = S.data.apps;
-  const head = pageHead({ eyebrow: 'Applications', title: 'Installed apps', sub: 'App size plus the data each app keeps in your Library: support files, caches, logs and containers.', actions: reloadBtn('apps') });
-  const st = loadState(slot, { what: 'installed apps' });
-  if (st) return html`${head}${st}`;
-  const list = [...slot.data.applications].sort((a, b) => b.total_bytes - a.total_bytes);
-  const total = list.reduce((a, x) => a + x.total_bytes, 0);
-  const top = list[0]?.total_bytes || 1;
-  return html`
-    ${head}
-    <div class="storage-stats">
-      <div class="card card--pad mini-stat"><span class="subtle">Apps</span><b class="num">${list.length}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Total, with data</span><b class="num">${fmt.bytes(total)}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Running now</span><b class="num">${list.filter((a) => a.is_running).length}</b></div>
-    </div>
-    <section class="card">
-      ${list.length ? '' : html`<div class="empty"><h3>No applications found</h3><p class="subtle">Nothing turned up in the folders this platform installs apps into.</p></div>`}
-      <div class="list">
-        ${list.map((a) => html`
-          <button class="row row--hover app-row" data-action="open-app" data-path="${a.install_path}">
-            <span class="app-row__icon">${a.display_name.slice(0, 1)}</span>
-            <div class="item__main"><div class="item__name">${a.display_name}${a.is_running ? html` <span class="badge badge--safe badge--plain">Running</span>` : ''}</div>
-              <div class="subtle">${[a.version && `v${a.version}`, a.publisher].filter(Boolean).join(' · ') || a.bundle_id || ''}</div></div>
-            <span class="bar__track app-row__bar"><span class="bar__fill" data-css="width:${Math.max(1, a.total_bytes / top * 100).toFixed(1)}%"></span></span>
-            <span class="item__size num">${fmt.bytes(a.total_bytes)}</span>
-            ${raw(icon('chevronRight', 'icon icon--sm subtle'))}
-          </button>`)}
-      </div>
-    </section>`;
-}
 
+/** Every location of one app (measured by the older inventory report). */
 export function appDetail(S) {
+  const st = loadState(S.data.apps, { what: 'this app’s locations' });
+  if (st) return html`${pageHead({ eyebrow: 'App Manager', title: 'Every location' })}${st}`;
   const a = S.data.apps?.data?.applications.find((x) => x.install_path === S.appSel);
-  if (!a) return apps(S);
+  if (!a) return html`${pageHead({ eyebrow: 'App Manager', title: 'Every location' })}<div class="card empty"><div class="empty__title">No breakdown for this app</div><div>It is outside the standard folders.</div></div>`;
   const d = a.data;
   const parts = [
     ['App bundle', a.bundle_bytes, 'The app itself'],
@@ -349,7 +339,7 @@ export function appDetail(S) {
   const top = Math.max(...parts.map((p) => p[1]), 1);
   return html`
     ${pageHead({ eyebrow: 'Applications', title: a.display_name, sub: html`<span class="mono">${fmt.shortPath(a.install_path, home(S), 70)}</span>`,
-      actions: html`<button class="btn btn--ghost" data-action="go" data-route="apps">${raw(icon('arrowLeft', 'icon icon--sm'))} All apps</button>${revealBtn(a.install_path, a.display_name)}` })}
+      actions: html`<button class="btn btn--ghost" data-action="go" data-route="app">${raw(icon('arrowLeft', 'icon icon--sm'))} Back</button>${revealBtn(a.install_path, a.display_name)}` })}
     <div class="storage-stats">
       <div class="card card--pad mini-stat"><span class="subtle">Total</span><b class="num">${fmt.bytes(a.total_bytes)}</b></div>
       <div class="card card--pad mini-stat"><span class="subtle">App</span><b class="num">${fmt.bytes(a.bundle_bytes)}</b></div>
@@ -366,8 +356,7 @@ export function appDetail(S) {
     <section class="card">
       <div class="card-head card-head--pad"><h3>Locations checked</h3><span class="subtle">${a.locations_inspected.length}</span></div>
       <div class="list">${a.locations_inspected.map((p) => html`<div class="row item item--loc"><div class="item__main"><div class="item__path mono">${fmt.shortPath(p, home(S), 90)}</div></div>${revealBtn(p)}</div>`)}</div>
-    </section>
-    <div class="note">${raw(icon('info', 'icon icon--sm'))}<div>To remove an app’s caches safely, run a Smart Scan — cache folders show up there with their safety tier. Uninstalling apps isn’t part of Mac Cleaner yet.</div></div>`;
+    </section>`;
 }
 
 // ─── WhatsApp ─────────────────────────────────────────────────────
@@ -420,22 +409,3 @@ export function browsers(S) {
 }
 
 // ─── Developer ────────────────────────────────────────────────────
-export function developer(S) {
-  const head = pageHead({ eyebrow: 'Developer', title: 'Developer cleanup', sub: 'Package-manager caches, build output, Xcode, Docker and Homebrew. These come from the latest Smart Scan.',
-    actions: html`<button class="btn btn--primary" data-action="quick-start" data-mode="deep" ${S.scanning ? raw('disabled') : ''}>${raw(icon('scan', 'icon icon--sm'))} Run deep scan</button>` });
-  if (!S.report) return html`${head}<div class="card empty"><div class="empty__title">No scan in memory</div><div>Run a Deep scan to measure developer caches.</div></div>`;
-  const items = S.report.items.filter((i) => fmt.DEV_CATEGORIES.includes(i.category)).sort((a, b) => b.size - a.size);
-  const total = items.reduce((a, i) => a + i.size, 0);
-  const sel = items.filter((i) => S.selection.has(i.id));
-  return html`
-    ${head}
-    <div class="storage-stats">
-      <div class="card card--pad mini-stat"><span class="subtle">Developer data found</span><b class="num">${fmt.bytes(total)}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Items</span><b class="num">${items.length}</b></div>
-      <div class="card card--pad mini-stat"><span class="subtle">Selected</span><b class="num">${fmt.bytes(sel.reduce((a, i) => a + i.size, 0))}</b></div>
-    </div>
-    ${items.length ? html`<section class="card"><div class="list">${items.map((i) => itemRow(S, i, true))}</div></section>
-      <div class="selection-bar ${S.selection.size ? 'is-on' : ''}"><div><b class="num">${fmt.count(S.selection.size, 'item')}</b> selected in this scan</div>
-      <button class="btn btn--primary" data-action="go" data-route="review" ${S.selection.size ? '' : raw('disabled')}>Review selection ${raw(icon('arrowRight', 'icon icon--sm'))}</button></div>`
-      : html`<div class="card empty"><div class="empty__title">No developer caches in this scan</div><div>${S.report.mode === 'quick' ? 'Quick scans only check npm. Run a Deep scan for the rest.' : 'Nothing large enough turned up.'}</div></div>`}`;
-}

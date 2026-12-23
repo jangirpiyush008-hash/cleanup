@@ -142,6 +142,11 @@ export function dashboard(S) {
     </div>
 
     <div class="grid-2">
+      ${systemStatus(S)}
+      ${reports(S)}
+    </div>
+
+    <div class="grid-2">
       <section class="card card--pad" aria-label="Recent activity">
         <div class="card-head"><h3>${raw(icon('history'))} Recent activity</h3><button class="btn btn--ghost btn--sm" data-action="go" data-route="history">View all</button></div>
         ${activityList(S.activity.slice(0, 4))}
@@ -157,6 +162,30 @@ export function modeLabel(m) {
   return { quick: 'Quick scan', deep: 'Deep scan', 'full-system': 'Full system scan', 'custom-folder': 'Folder scan', 'external-drive': 'External drive scan' }[m] || m || '';
 }
 
+// One real reading, taken when this screen opens. Performance has the live view.
+function systemStatus(S) {
+  const slot = S.data.status;
+  const p = slot?.data;
+  const word = { normal: 'Normal', nominal: 'Normal', warning: 'High', fair: 'Slightly warm', serious: 'Hot', critical: 'Critical' };
+  const line = (l, v) => html`<div><span class="subtle">${l}</span><b class="num">${v}</b></div>`;
+  return html`<section class="card card--pad" aria-label="System status">
+    <div class="card-head"><h3>${raw(icon('bolt'))} System status</h3><button class="btn btn--ghost btn--sm" data-action="go" data-route="performance">Live view</button></div>
+    ${p ? html`<div class="cov-grid">${line('Memory in use', fmt.percent(fmt.pct(p.memory_used, p.memory_total)))}${line('Memory pressure', word[p.memory_pressure] || 'Unavailable')}${line('Heat', word[p.thermal] || 'Unavailable')}</div>`
+      : html`<p class="subtle">${slot?.status === 'error' ? 'Unavailable right now.' : 'Reading…'}</p>`}
+  </section>`;
+}
+
+function reports(S) {
+  const a = S.data.automation?.data;
+  const fresh = (a?.notices || []).slice(0, 3);
+  const on = (a?.tasks || []).filter((t) => t.enabled).length;
+  return html`<section class="card card--pad" aria-label="Reports">
+    <div class="card-head"><h3>${raw(icon('clock'))} Scheduled checks</h3><button class="btn btn--ghost btn--sm" data-action="go" data-route="automation">${on ? 'Manage' : 'Set up'}</button></div>
+    ${fresh.length ? html`<div class="activity-list">${fresh.map((n) => html`<div class="activity-item"><span class="activity-item__icon">${raw(icon(n.severity === 'warning' ? 'alert' : 'info', 'icon icon--sm'))}</span><div class="activity-item__text"><b>${n.title}</b><span class="subtle">${n.detail}</span></div><span class="subtle activity-item__when">${fmt.ago(n.at)}</span></div>`)}</div>`
+      : html`<p class="subtle">${on ? `${fmt.count(on, 'check')} on. Reports appear here.` : 'All off. MacBot can watch free space and remind you to scan; it never cleans on its own.'}</p>`}
+  </section>`;
+}
+
 function riskRow(kind, label, hint, bytes) {
   return html`
     <div class="risk-row">
@@ -166,8 +195,9 @@ function riskRow(kind, label, hint, bytes) {
     </div>`;
 }
 
-export function categoryBars(byCategory, max = 6) {
-  const rows = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+export function categoryBars(byCategory, max = 6, sort = true) {
+  const rows = Object.entries(byCategory);
+  if (sort) rows.sort((a, b) => b[1] - a[1]);
   const shown = rows.slice(0, max);
   const rest = rows.slice(max).reduce((a, [, v]) => a + v, 0);
   if (rest > 0) shown.push(['__other', rest]);

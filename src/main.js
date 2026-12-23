@@ -15,6 +15,11 @@ import * as scanV from './views/scan.js';
 import * as data from './views/data.js';
 import * as sys from './views/system.js';
 import * as intelV from './views/intel.js';
+import * as manage from './views/manage.js';
+import * as liveV from './views/live.js';
+import * as records from './views/records.js';
+import { active, getSet, selected, canSelect, putSet, dropMoved, leavesNoCopy } from './lib/sets.js';
+import { collect, filter } from './lib/search.js';
 import { createRobotHost } from './lib/robot-host.js';
 import * as sfx from './lib/sfx.js';
 
@@ -69,6 +74,23 @@ const S = {
   dupTab: 'exact',
   dupRoot: null, // Phase 13: null = personal folders
   mediaRoot: null,
+  // v4: every reviewable set besides the scan (uninstall, artifacts, dup).
+  // The backend keeps the real items; see lib/sets.js.
+  sets: {},
+  flow: 'scan',
+  resFilter: { q: '', risk: '', scanner: '', minSize: 0, age: 0 },
+  find: { q: '', kind: 'all', minSize: 0, age: 0, risk: '', scanner: '', app: '', volume: '', sort: 'size' },
+  intelFind: { q: '', type: '', sort: 'size' },
+  appOpts: { q: '', filter: 'all', sort: 'size' },
+  dupShown: 40,
+  nearLevel: 6,
+  devTab: 'storage',
+  taskAsk: null, taskBusy: null, taskResults: {},
+  perfSort: 'cpu',
+  chat: [], chatText: '',
+  histTab: 'cleanups', histOpen: null, clearArmed: null,
+  ruleApp: '',
+  open: new Set(), // <details data-key> kept open across renders
 };
 window.__mc = S; // handy in devtools; holds nothing that isn't already on screen
 
@@ -89,15 +111,23 @@ const VIEWS = {
   large: data.large,
   duplicates: data.duplicates,
   media: data.media,
-  apps: data.apps,
-  app: data.appDetail,
+  apps: manage.appManager,
+  app: manage.appInfo,
+  'app-data': data.appDetail,
+  uninstall: manage.uninstall,
   whatsapp: data.whatsapp,
   messaging: data.messaging,
   browsers: data.browsers,
-  developer: data.developer,
+  developer: manage.developerCenter,
+  maintenance: manage.maintenance,
+  performance: liveV.performance,
+  assistant: liveV.assistant,
+  automation: liveV.automation,
+  growth: records.growth,
+  search: records.searchView,
   permissions: sys.permissions,
   coverage: sys.coverage,
-  history: sys.history,
+  history: records.history,
   settings: sys.settings,
   robot: sys.robotProfile,
   intel: intelV.intel,
@@ -128,22 +158,67 @@ function render() {
   document.body.dataset.route = S.route;
   app.classList.toggle('is-onboarding', S.route === 'onboarding');
 
+  const focus = focusKey(document.activeElement);
   const lvl = S.progress?.level || null;
-  const n = nav(S.route, { scanning: S.scanning, level: lvl });
+  const fresh = (S.data.automation?.data?.notices || []).filter((x) => !x.seen).length;
+  const n = nav(S.route, { scanning: S.scanning, level: lvl, notices: fresh });
   document.getElementById('nav').innerHTML = String(html`${n.nav}`);
   document.getElementById('nav-foot').innerHTML = String(n.foot);
 
   const view = document.getElementById('view');
   const fn = VIEWS[S.route] || home.dashboard;
   view.innerHTML = String(fn(S));
-  document.getElementById('modal-root').innerHTML = S.modal === 'confirm' ? String(scanV.confirmModal(S)) : '';
+  document.getElementById('modal-root').innerHTML = S.modal === 'confirm' ? String(scanV.confirmModal(S)) : S.modal === 'task' ? String(manage.taskModal(S)) : '';
+  view.querySelectorAll('details[data-key]').forEach((el) => { el.open = S.open.has(el.dataset.key); });
 
   // indeterminate checkboxes can only be set from JS
   view.querySelectorAll('[data-indeterminate]').forEach((el) => { el.indeterminate = true; });
   applyInlineCss(document.getElementById('app'));
   robot.attach(view);
-  if (S.modal) document.querySelector('#modal-root [autofocus]')?.focus();
+  hydratePreviews(view);
+  if (S.modal) {
+    if (!document.querySelector('#modal-root').contains(document.activeElement)) document.querySelector('#modal-root [autofocus]')?.focus();
+  } else restoreFocus(focus);
 }
+
+// Rendering replaces the page, so remember which control had focus and give
+// it back. Without this, keyboard users would start over after every click.
+function focusKey(el) {
+  if (!el || !el.dataset || !(el.dataset.action || el.dataset.input || el.dataset.chart)) return null;
+  return { tag: el.tagName, data: { ...el.dataset }, value: el.dataset.input ? el.value : null, at: el.selectionStart ?? null };
+}
+function restoreFocus(f) {
+  if (!f || (document.activeElement && document.activeElement !== document.body)) return;
+  const attrs = Object.entries(f.data).filter(([k]) => k !== 'indeterminate');
+  const el = [...document.getElementsByTagName(f.tag)].find((x) => attrs.every(([k, v]) => x.dataset[k] === v));
+  if (!el || el.disabled) return;
+  el.focus({ preventScroll: true });
+  if (f.at != null && el.setSelectionRange) { try { el.setSelectionRange(f.at, f.at); } catch { /* not a text field */ } }
+}
+
+// Thumbnails come from the backend as bytes, only for files it listed in a
+// duplicate report. They are shown through blob: URLs and never written out.
+const previews = new Map();
+function hydratePreviews(view) {
+  view.querySelectorAll('[data-preview]').forEach((el) => {
+    const path = el.dataset.preview;
+    const show = (url) => { if (url && el.isConnected) { const im = new Image(); im.src = url; im.alt = ''; el.replaceChildren(im); } };
+    if (previews.has(path)) return show(previews.get(path));
+    previewSeen.observe(el);
+  });
+}
+const previewSeen = new IntersectionObserver((es) => es.filter((e) => e.isIntersecting).forEach(({ target }) => {
+  previewSeen.unobserve(target);
+  const path = target.dataset.preview;
+  if (previews.has(path)) return;
+  previews.set(path, null);
+  api.imagePreview(path).then((b) => {
+    const url = URL.createObjectURL(new Blob([b instanceof ArrayBuffer ? b : new Uint8Array(b)], { type: 'image/jpeg' }));
+    previews.set(path, url);
+    if (previews.size > 600) { const [k, u] = previews.entries().next().value; previews.delete(k); if (u) URL.revokeObjectURL(u); }
+    document.querySelectorAll('[data-preview]').forEach((el) => { if (el.dataset.preview === path) { const im = new Image(); im.src = url; im.alt = ''; el.replaceChildren(im); } });
+  }).catch(() => { /* no preview: the empty frame stays */ });
+}), { rootMargin: '200px' });
 
 function go(route, { keepScroll = false } = {}) {
   if (route === 'scan-new') { route = 'scan'; }
@@ -161,8 +236,13 @@ function go(route, { keepScroll = false } = {}) {
 
 // Lazy-load each data screen's report the first time it is opened.
 const LOADERS = {
-  apps: ['apps', () => api.apps()],
-  app: ['apps', () => api.apps()],
+  apps: ['appList', () => api.appList()],
+  app: ['appList', () => api.appList()],
+  'app-data': ['apps', () => api.apps()],
+  maintenance: ['maintenance', () => api.maintenanceCatalog()],
+  settings: ['settings', () => api.settings()],
+  search: ['volumes', () => api.volumes()],
+  dashboard: ['status', () => api.performanceSample()],
   whatsapp: ['whatsapp', () => api.whatsapp()],
   messaging: ['messaging', () => api.messaging()],
   browsers: ['browsers', () => api.browsers()],
@@ -178,6 +258,13 @@ function onEnter(route) {
   const l = LOADERS[route];
   if (l && !S.data[l[0]]) load(l[0], l[1]);
   if (route === 'review') { S.preflight = null; checkRunningApps(); }
+  if (!hasTauri()) return;
+  if (route === 'performance') pollPerformance();
+  if (route === 'developer') loadDev();
+  if (route === 'history') loadHistory();
+  if (route === 'growth') load('growth', () => api.storageGrowth(1));
+  if (route === 'automation') load('automation', () => api.automation(), (d) => { if (d.notices.some((x) => !x.seen)) api.automationSeen().catch(() => {}); });
+  if (route === 'dashboard' && !S.data.automation) load('automation', () => api.automation());
   if (route === 'coverage' && S.lastScan) recordUi('coverage_viewed');
   if (route === 'scan' && !S.presets.length) api.largeFilePresets().then((p) => { S.presets = p; render(); }).catch(() => {});
   if (route === 'duplicates' && !S.data.duplicates) loadDuplicates();
@@ -188,15 +275,17 @@ function onEnter(route) {
 // companion mode); when the real result lands it settles back down.
 // Phase 13: every report runs as a named backend task, so the loading card
 // can stop it (cancel_task) and "Try again" re-runs exactly the same call.
-const QUIET_LOADS = new Set(['permissions', 'volumes']);
+const QUIET_LOADS = new Set(['permissions', 'volumes', 'status', 'automation', 'settings', 'histSessions', 'histTotals', 'histItems', 'growth', 'signature', 'maintenance']);
 const STOPPABLE = new Set(['apps', 'whatsapp', 'messaging', 'browsers', 'media', 'duplicates', 'near', 'storage']);
+// Slots whose backend task has another name.
+const TASK_NAME = { appList: 'apps', uninstall: 'uninstall', devUsage: 'developer', artifacts: 'artifacts' };
 const RUNS = {};
 let loadSeq = 0;
 async function load(key, fn, after) {
   const visible = !QUIET_LOADS.has(key);
   const token = ++loadSeq;
   RUNS[key] = { fn, after };
-  S.data[key] = { status: 'loading', key, task: STOPPABLE.has(key) ? key : null, token };
+  S.data[key] = { status: 'loading', key, task: STOPPABLE.has(key) ? key : TASK_NAME[key] || null, token };
   if (visible && !S.scanning) robot.setState('inspecting');
   render();
   let d;
@@ -242,10 +331,139 @@ function retryTask(key) {
 }
 
 function onDuplicates(d) {
-  if (d.groups?.length && S.route === 'duplicates') robot.react('duplicates');
+  if ((d.report || d).groups?.length && S.route === 'duplicates') robot.react('duplicates');
 }
-function loadDuplicates() { const root = S.dupRoot; load('duplicates', () => api.duplicates(null, root), onDuplicates); }
-function loadNear() { const root = S.dupRoot; load('near', () => api.nearDuplicates(null, root), onDuplicates); }
+function loadDuplicates() { const root = S.dupRoot; S.dupShown = 40; delete S.sets.dup; load('duplicates', () => api.duplicateReview(null, root), (d) => { putSet(S, 'dup', d.set, 'duplicates'); onDuplicates(d); }); }
+function loadNear() { const root = S.dupRoot, level = S.nearLevel; load('near', () => api.nearDuplicates(level, root), onDuplicates); }
+
+// ─── v4 loads ─────────────────────────────────────────────────────
+function loadDev(force) {
+  const [key, fn, after] = {
+    storage: ['devUsage', () => api.developerUsage()],
+    artifacts: ['artifacts', () => api.developerArtifacts(), (d) => putSet(S, 'artifacts', d.set, 'developer')],
+    services: ['devServices', () => api.developerServices()],
+  }[S.devTab] || [];
+  if (key && (force || !S.data[key])) load(key, fn, after);
+}
+function loadHistory() {
+  if (S.histTab === 'totals') load('histTotals', () => api.historyTotals());
+  else if (S.histTab === 'cleanups') { S.histOpen = null; load('histSessions', () => api.historySessions(200)); }
+}
+function openUninstall(path) {
+  S.appSel = path;
+  delete S.sets.uninstall;
+  load('uninstall', () => api.uninstallPlan(path), (v) => putSet(S, 'uninstall', v, 'uninstall'));
+  go('uninstall');
+}
+// Sampling stops as soon as the screen is left or the window is hidden.
+let polling = false;
+async function pollPerformance() {
+  if (polling) return;
+  polling = true;
+  if (!S.data.perf) S.data.perf = { status: 'loading', key: 'perf' };
+  while (S.route === 'performance') {
+    if (!document.hidden) {
+      try { S.data.perf = { status: 'ready', key: 'perf', data: await api.performanceSample() }; }
+      catch (e) { S.data.perf = { status: 'error', key: 'perf', error: e?.message || String(e) }; }
+      if (S.route !== 'performance') break;
+      if (!S.modal) render();
+      redrawCursor();
+      if (S.data.perf.status === 'error') break;
+    }
+    await new Promise((r) => setTimeout(r, S.data.perf.data?.warmed_up ? 2000 : 900));
+  }
+  polling = false;
+}
+listen('mc:notice', async (n) => {
+  toast(n.title);
+  try { S.data.automation = { status: 'ready', key: 'automation', data: await api.automation() }; render(); } catch { /* shown on the next visit */ }
+});
+
+// Chart readout: pointer or arrow keys.
+let cursor = null; // { key, i }
+function redrawCursor() {
+  document.querySelectorAll('[data-chart]').forEach((el) => {
+    const on = cursor?.key === el.dataset.chart, h = S.data.perf?.data?.history || [];
+    const [line, tip] = el.querySelectorAll('.chart__cursor, .chart__tip');
+    line.hidden = tip.hidden = !on || !h.length;
+    if (!on || !h.length) return;
+    cursor.i = Math.max(0, Math.min(h.length - 1, cursor.i));
+    const x = h.length < 2 ? 100 : (cursor.i / (h.length - 1)) * 100;
+    line.style.left = `${x}%`; tip.style.left = `${Math.max(12, Math.min(88, x))}%`;
+    tip.textContent = `${new Date(h[cursor.i].at_ms).toLocaleTimeString()} · ${liveV.CHARTS[cursor.key][1](h[cursor.i][cursor.key])}`;
+  });
+}
+document.addEventListener('pointermove', (ev) => {
+  const el = ev.target.closest?.('[data-chart]');
+  if (!el) { if (cursor && !document.activeElement?.dataset?.chart) { cursor = null; redrawCursor(); } return; }
+  const b = el.getBoundingClientRect(), n = S.data.perf?.data?.history.length || 1;
+  cursor = { key: el.dataset.chart, i: Math.round(((ev.clientX - b.left) / b.width) * (n - 1)) };
+  redrawCursor();
+});
+
+async function ask(q) {
+  const text = String(q || '').trim();
+  if (!text) return;
+  const m = { q: text, a: null };
+  S.chat.push(m); S.chatText = '';
+  if (S.chat.length > 30) S.chat.shift();
+  await answer(m);
+}
+async function answer(m) {
+  render();
+  try { m.a = await api.ask(m.q, S.selection.size); }
+  catch (e) { m.a = { text: `That didn’t work: ${e?.message || e}`, rows: [], actions: [] }; }
+  render();
+  const main = document.getElementById('main');
+  if (S.route === 'assistant') main.scrollTop = main.scrollHeight;
+}
+/** Buttons under an answer. The backend sends one of four kinds; nothing
+ *  here can move a file, only open the review where the person confirms. */
+async function chatAction(m, a) {
+  if (a.kind === 'open') return go(a.route);
+  if (a.kind === 'preview' || a.kind === 'confirm-selection') {
+    if (a.kind === 'preview') {
+      if (S.report?.session_id !== a.session_id) return toast('That scan is no longer in memory. Ask again after a new scan.');
+      const ids = new Set(a.item_ids);
+      S.selection = new Set(S.report.items.filter((i) => ids.has(i.id) && canSelect(i)).map((i) => i.id));
+    }
+    S.flow = 'scan';
+    go('review');
+    if (S.selection.size) await runPreflight();
+    return;
+  }
+  if (a.kind !== 'need') return;
+  m.busy = true; render();
+  try {
+    if (a.what === 'scan') { S.scanOpts.mode = 'deep'; S.scanOpts.root = null; await startScan(); }
+    else if (a.what === 'storage') await runIntel();
+    else if (a.what === 'apps') await load('appList', () => api.appList());
+    else if (a.what === 'developer') await load('devUsage', () => api.developerUsage());
+  } finally { m.busy = false; }
+  go('assistant');
+  await answer(m);
+}
+
+const armClear = (what) => { S.clearArmed = what; render(); setTimeout(() => { if (S.clearArmed === what) { S.clearArmed = null; render(); } }, 4000); };
+async function saveSettings(change) {
+  const c = structuredClone(S.data.settings?.data || await api.settings());
+  change(c);
+  try { S.data.settings = { status: 'ready', key: 'settings', data: await api.saveSettings(c) }; }
+  catch (e) { toast(e?.message || String(e), 'error'); return false; }
+  // A new rule may cover something already listed or ticked. Lists built
+  // before it are dropped; the backend re-checks every item regardless.
+  if (S.report) { S.report = null; S.selection.clear(); toast('Saved. Run a new scan to see results with these settings.'); }
+  S.sets = {};
+  ['duplicates', 'near', 'artifacts', 'uninstall', 'appList'].forEach((k) => delete S.data[k]);
+  render();
+  return true;
+}
+async function saveAutomation(change) {
+  const c = { ...S.data.automation.data.settings };
+  change(c);
+  S.data.automation = { status: 'ready', key: 'automation', data: await api.saveAutomation(c) };
+  render();
+}
 
 // Phase 13: duplicates and media can look at one chosen folder instead of
 // the personal folders. Changing it drops the old results and re-reads.
@@ -365,7 +583,7 @@ listen('mc:cleanup-item', (p) => {
   if (p.outcome === 'moved-to-trash') { L.bytes += p.bytes || 0; robot.react('cleaning'); }
   else if (p.outcome === 'skipped') L.skipped++;
   else L.failed++;
-  const item = S.report?.items.find((i) => i.id === p.id);
+  const item = active(S).items.find((i) => i.id === p.id);
   L.log.push({ name: item?.display_name || 'item', outcome: p.outcome, bytes: p.bytes || 0 });
   if (L.log.length > 30) L.log.shift();
   if (S.route === 'cleaning') render();
@@ -416,7 +634,74 @@ function companionSync() {
 
 // ─── Actions ──────────────────────────────────────────────────────
 const ACTIONS = {
-  go: (d) => go(d.route),
+  go: (d) => { if (d.route === 'review') S.flow = 'scan'; go(d.route); },
+  'review-set': (d) => { S.flow = d.set; go('review'); },
+  'clear-set': (d) => { getSet(S, d.set).sel.clear(); render(); },
+  'res-clear': () => { S.resFilter = { q: '', risk: '', scanner: '', minSize: 0, age: 0 }; render(); },
+  'find-select': () => {
+    const f = { ...S.find, minSize: Number(S.find.minSize), age: Number(S.find.age) };
+    filter(collect(S), f).filter((e) => e.set === 'scan' && e.selectable && e.risk === 'safe-to-clean').forEach((e) => S.selection.add(e.id));
+    render();
+  },
+
+  'app-open': (d) => {
+    S.appSel = d.path; go('app');
+    S.data.signature = { status: 'loading', key: d.path };
+    api.appSignature(d.path).then((x) => ({ status: 'ready', key: d.path, data: x }), (e) => ({ status: 'error', key: d.path, error: e?.message || String(e) }))
+      .then((x) => { if (S.data.signature?.key === d.path) { S.data.signature = x; if (S.route === 'app') render(); } });
+  },
+  'uninstall-open': (d) => openUninstall(d.path),
+  'brew-outdated': () => load('brew', () => api.homebrewOutdated()),
+  'dup-more': () => { S.dupShown += 40; render(); },
+  'near-level': (d) => { S.nearLevel = Number(d.v); loadNear(); },
+  'dev-tab': (d) => { S.devTab = d.v; loadDev(); render(); },
+  'task-ask': (d) => { S.taskAsk = d.id; S.modal = 'task'; render(); },
+  'task-run': async (d) => {
+    S.modal = null; S.taskBusy = d.id; delete S.taskResults[d.id]; render();
+    try { S.taskResults[d.id] = await api.maintenanceRun(d.id); }
+    catch (e) { S.taskResults[d.id] = { ok: false, message: e?.message || String(e) }; }
+    S.taskBusy = null;
+    // Measure again: the task list says what is true after the run.
+    try { S.data.maintenance = { status: 'ready', key: 'maintenance', data: await api.maintenanceCatalog() }; } catch { /* the old list stays */ }
+    render();
+  },
+  'perf-sort': (d) => { S.perfSort = d.v; render(); },
+  ask: (d) => ask(d.q || S.chatText),
+  'chat-act': (d) => { const m = S.chat[d.n]; return chatAction(m, m.a.actions[d.k]); },
+  'chat-clear': () => { S.chat = []; render(); },
+  'auto-toggle': (d, el) => saveAutomation((c) => { c[d.k] = el.checked; }),
+  'auto-set': (d) => saveAutomation((c) => { c[d.k] = Number(d.v); }),
+  'hist-tab': (d) => { S.histTab = d.v; loadHistory(); render(); },
+  'hist-open': (d) => {
+    if (S.histOpen === d.id) { S.histOpen = null; return render(); }
+    S.histOpen = d.id;
+    return load('histItems', () => api.historyItems(d.id));
+  },
+  'hist-restore': async (d) => {
+    const i = await api.historyRestore(Number(d.id));
+    toast(`${i.name} is back in its original place.`, 'success');
+    await load('histItems', () => api.historyItems(S.histOpen));
+  },
+  'hist-clear': async (d) => {
+    if (S.clearArmed !== d.what) return armClear(d.what);
+    S.clearArmed = null;
+    await api.historyClear(d.what);
+    if (d.what === 'snapshots') load('growth', () => api.storageGrowth(1)); else loadHistory();
+  },
+  'rule-pick': async (d) => {
+    const p = await pickFolder('Choose a folder').catch(() => null);
+    const path = Array.isArray(p) ? p[0] : p;
+    if (path) await saveSettings((c) => { const l = d.k === 'paths' ? c.rules.paths : c[d.k]; if (!l.includes(path)) l.push(path); });
+  },
+  'rule-add-app': async () => {
+    const name = S.ruleApp.trim();
+    if (name.length > 1 && await saveSettings((c) => { if (!c.rules.apps.includes(name)) c.rules.apps.push(name); })) { S.ruleApp = ''; render(); }
+  },
+  'rule-remove': (d) => saveSettings((c) => {
+    if (d.k === 'paths' || d.k === 'apps') c.rules[d.k] = c.rules[d.k].filter((x) => x !== d.v);
+    else c[d.k] = c[d.k].filter((x) => x !== d.v);
+  }),
+
 
   'onboard-next': async () => {
     S.onboardStep = 1;
@@ -449,20 +734,27 @@ const ACTIONS = {
   },
 
   'toggle-item': (d, el) => {
-    if (el.checked) S.selection.add(d.id); else S.selection.delete(d.id);
+    const set = getSet(S, d.set);
+    const item = set.items.find((i) => i.id === d.id);
+    if (el.checked && item && canSelect(item)) {
+      const g = d.set === 'dup' && S.data.duplicates?.data?.report.groups.find((x) => x.files.some((f) => f.path === item.path));
+      if (g && leavesNoCopy(set, g, item.path)) toast('One copy always stays.');
+      else set.sel.add(d.id);
+    } else set.sel.delete(d.id);
     sfx.play('tick');
     render();
   },
-  deselect: (d) => { S.selection.delete(d.id); S.preflight = null; render(); recordUi('review_trimmed'); },
+  deselect: (d) => { active(S).sel.delete(d.id); S.preflight = null; render(); recordUi('review_trimmed'); },
   'toggle-group': (d, el) => {
-    const items = S.report.items.filter((i) => i.category === d.cat && i.risk !== 'protected');
+    const items = scanV.visibleItems(S).filter((i) => i.category === d.cat && canSelect(i));
     items.forEach((i) => (el.checked ? S.selection.add(i.id) : S.selection.delete(i.id)));
     render();
   },
   'toggle-expand': (d) => { S.expanded.has(d.cat) ? S.expanded.delete(d.cat) : S.expanded.add(d.cat); render(); },
   'select-safe': () => {
     // Opt-in bulk select: safe-to-clean only. Never Review, never Protected.
-    S.report.items.filter((i) => i.risk === 'safe-to-clean').forEach((i) => S.selection.add(i.id));
+    const from = S.route === 'results' ? scanV.visibleItems(S) : S.report.items;
+    from.filter((i) => i.risk === 'safe-to-clean' && canSelect(i)).forEach((i) => S.selection.add(i.id));
     render();
   },
   'clear-selection': () => { S.selection.clear(); render(); },
@@ -471,7 +763,7 @@ const ACTIONS = {
 
   preflight: () => runPreflight(),
   'confirm-cleanup': () => {
-    const blocked = S.report.items.filter((i) => S.selection.has(i.id) && i.requires_app_closed && S.appsRunning[i.requires_app_closed]);
+    const blocked = selected(active(S)).filter((i) => i.requires_app_closed && S.appsRunning[i.requires_app_closed]);
     if (blocked.length) toast(`Quit ${[...new Set(blocked.map((i) => i.requires_app_closed))].join(', ')} first, or those items will be skipped.`);
     S.modal = 'confirm'; render();
   },
@@ -486,7 +778,7 @@ const ACTIONS = {
   'reload': (d) => retryTask(d.key),
   'retry': (d) => retryTask(d.key),
   'stop-task': (d) => stopTask(d.key),
-  'open-app': (d) => { S.appSel = d.path; go('app'); },
+  'open-app': (d) => { S.appSel = d.path; go('app-data'); },
   'storage-open': (d) => loadStorage(d.path),
   'storage-up': () => {
     const r = S.data.storage?.data?.root;
@@ -603,7 +895,51 @@ document.addEventListener('click', (ev) => {
   Promise.resolve(fn({ ...el.dataset }, el, ev)).catch((e) => toast(e?.message || String(e), 'error'));
 });
 
+// Text fields and menus: `data-input="group-field"` writes one state value.
+const INPUTS = {
+  'chat-text': (v) => { S.chatText = v; }, 'rule-app': (v) => { S.ruleApp = v; },
+  'app-q': (v) => { S.appOpts.q = v; }, 'app-filter': (v) => { S.appOpts.filter = v; }, 'app-sort': (v) => { S.appOpts.sort = v; },
+};
+for (const [prefix, slot] of [['res', 'resFilter'], ['find', 'find'], ['intel', 'intelFind']]) {
+  for (const k of Object.keys(S[slot])) INPUTS[`${prefix}-${k}`] = (v) => { S[slot][k] = ['minSize', 'age'].includes(k) ? Number(v) : v; };
+}
+let composing = false;
+document.addEventListener('compositionstart', () => { composing = true; });
+document.addEventListener('compositionend', (ev) => { composing = false; onInput(ev); });
+document.addEventListener('input', onInput);
+function onInput(ev) {
+  const el = ev.target.closest?.('[data-input]');
+  if (!el || composing || !INPUTS[el.dataset.input]) return;
+  INPUTS[el.dataset.input](el.value);
+  render();
+}
+document.addEventListener('submit', (ev) => {
+  const f = ev.target.closest('[data-form]');
+  if (!f) return;
+  ev.preventDefault();
+  f.querySelector('button[data-action]:not([disabled])')?.click();
+});
+document.addEventListener('toggle', (ev) => {
+  const k = ev.target.dataset?.key;
+  if (k) { if (ev.target.open) S.open.add(k); else S.open.delete(k); }
+}, true);
+
 document.addEventListener('keydown', (ev) => {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k' && S.route !== 'onboarding') { ev.preventDefault(); go('search'); document.querySelector('[data-input="find-q"]')?.focus(); return; }
+  const plot = ev.target.closest?.('[data-chart]');
+  if (plot && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+    ev.preventDefault();
+    const n = S.data.perf?.data?.history.length || 1;
+    cursor = { key: plot.dataset.chart, i: (cursor?.key === plot.dataset.chart ? cursor.i : n - 1) + (ev.key === 'ArrowLeft' ? -1 : 1) };
+    redrawCursor(); return;
+  }
+  if (S.modal && ev.key === 'Tab') {
+    // Keep focus inside the open dialog.
+    const f = [...document.querySelectorAll('#modal-root button:not([disabled])')];
+    const at = f.indexOf(document.activeElement);
+    if (f.length) { ev.preventDefault(); f[(at + (ev.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+    return;
+  }
   if (ev.key === 'Escape' && S.modal) { S.modal = null; render(); }
 });
 
@@ -616,6 +952,8 @@ async function startScan() {
   S.intelLive = null; S.intelPaused = false;
   emit('mc:companion', { kind: 'busy', state: 'scanning' });
   S.selection.clear();
+  S.flow = 'scan';
+  S.resFilter = { q: '', risk: '', scanner: '', minSize: 0, age: 0 };
   S.expanded.clear();
   S.showAllProtected = false;
   go('scan');
@@ -655,8 +993,7 @@ async function startScan() {
 }
 
 async function checkRunningApps() {
-  if (!S.report) return;
-  const names = [...new Set(S.report.items.filter((i) => S.selection.has(i.id) && i.requires_app_closed).map((i) => i.requires_app_closed))];
+  const names = [...new Set(selected(active(S)).filter((i) => i.requires_app_closed).map((i) => i.requires_app_closed))];
   for (const n of names) {
     try { S.appsRunning[n] = await api.isAppRunning(n); } catch { S.appsRunning[n] = false; }
   }
@@ -664,7 +1001,8 @@ async function checkRunningApps() {
 }
 
 async function runPreflight() {
-  const req = { session_id: S.report.session_id, item_ids: [...S.selection] };
+  const set = active(S);
+  const req = { session_id: set.session_id, item_ids: [...set.sel] };
   S.preflight = { busy: true };
   robot.setState('inspecting');
   render();
@@ -684,7 +1022,8 @@ async function runPreflight() {
 }
 
 async function runCleanup() {
-  const req = { session_id: S.report.session_id, item_ids: [...S.selection] };
+  const set = active(S);
+  const req = { session_id: set.session_id, item_ids: [...set.sel] };
   S.modal = null;
   S.cleaningCount = req.item_ids.length;
   S.cleanLive = { total: req.item_ids.length, done: 0, bytes: 0, skipped: 0, failed: 0, log: [] };
@@ -703,10 +1042,9 @@ async function runCleanup() {
     S.volume = { ...(S.volume || {}), free: summary.volume_free_after, used: summary.volume_used_after };
     await refreshActivity();
     const moved = new Set(summary.results.filter((r) => r.outcome.outcome === 'moved-to-trash').map((r) => r.item.id));
-    if (moved.size) {
-      S.report.items = S.report.items.filter((i) => !moved.has(i.id));
-      moved.forEach((id) => S.selection.delete(id));
-    }
+    if (moved.size) dropMoved(S, set.key, moved);
+    // Sizes on these screens are now out of date.
+    if (moved.size) ['appList', 'apps', 'devUsage', 'histSessions', 'histTotals'].forEach((k) => delete S.data[k]);
     go('done');
     if (moved.size) { robot.setState('happy'); robot.react('celebrating'); sfx.play('done'); }
     else { robot.setState(summary.results.some((r) => r.outcome.outcome === 'failed') ? 'error' : 'idle'); robot.react('protected'); }
@@ -865,6 +1203,7 @@ window.addEventListener('unhandledrejection', (e) => {
   if (presets.status === 'fulfilled') S.presets = presets.value;
   await refreshActivity();
   render();
+  onEnter(S.route);
   if (S.route === 'dashboard') robot.react('greeting');
   verifyPostUpdate();
   api.installLocation().then((l) => { S.installLoc = l; if (l?.needs_move && S.route === 'settings') render(); }).catch(() => {});

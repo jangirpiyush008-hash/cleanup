@@ -9,6 +9,9 @@ import { html, raw } from '../lib/html.js';
 import { icon } from '../brand/icons.js';
 import * as fmt from '../lib/fmt.js';
 import { pageHead } from './shell.js';
+import { canSelect, onDisk } from '../lib/sets.js';
+import { filter, sortBy } from '../lib/search.js';
+import { search, select } from './parts.js';
 
 const home = (S) => S.meta?.home || '';
 const sp = (S, p, n = 72) => fmt.shortPath(p, home(S), n);
@@ -60,6 +63,15 @@ const PERF = [
   { id: 'balanced', label: 'Balanced' },
   { id: 'thorough', label: 'Thorough' },
 ];
+
+// Only narrows the lists on screen; the totals by type come from the backend.
+export const FILE_TYPES = [
+  ['video', 'Videos', /\.(mp4|mov|m4v|mkv|avi|webm|prores)$/i], ['photo', 'Photos', /\.(jpe?g|png|heic|heif|tiff?|raw|cr2|cr3|nef|arw|dng|gif|webp|psd)$/i],
+  ['audio', 'Audio', /\.(mp3|m4a|wav|aiff?|flac|aac)$/i], ['archive', 'Archives', /\.(zip|rar|7z|tar|gz|tgz|xz|bz2|zst)$/i],
+  ['image', 'Disk images and installers', /\.(dmg|iso|pkg|img|sparseimage|sparsebundle)$/i], ['doc', 'Documents', /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|txt|csv)$/i],
+  ['vm', 'Virtual machines', /\.(qcow2|vmdk|vdi|vhdx?|utm)$/i],
+];
+const typeOf = (name) => FILE_TYPES.find(([, , re]) => re.test(name))?.[0] || '';
 
 // ─── Shared: squarified treemap (Bruls et al.) ────────────────────
 export function squarify(items, x, y, w, h) {
@@ -208,6 +220,9 @@ export function intel(S) {
   if (slot.status === 'error') return html`${head}<div class="card card--pad state-card state-card--error" role="alert">${raw(icon('alert', 'icon icon--lg'))}<div class="grow"><div class="state-card__title">The storage scan failed</div><div class="subtle">${String(slot.error)}</div></div></div>${setup}`;
   const r = slot.data;
   const ov = r.overview;
+  const find = (list) => sortBy(filter(list.map((x) => ({ ...x, bytes: x.allocated_bytes, app: x.owner_app })), { q: S.intelFind.q }), S.intelFind.sort);
+  const dirs = find(r.largest_dirs);
+  const files = find(r.largest_files).filter((f) => !S.intelFind.type || typeOf(f.name) === S.intelFind.type);
   const measuredPct = ov.used_bytes ? fmt.pct(ov.measured_bytes, ov.used_bytes) : 0;
   return html`
     ${head}
@@ -241,14 +256,24 @@ export function intel(S) {
           </button>`)}
       </div>
     </section>
+    <section class="card card--pad">
+      <div class="card-head"><h3>By file type</h3><span class="subtle">all measured files</span></div>
+      <div class="bars bars--wide">${(r.file_types || []).slice(0, 12).map((t) => html`<div class="bar" title="${t.label}: ${fmt.count(t.file_count, 'file')}"><span class="bar__label">${t.label}<span class="subtle bar__hint">${fmt.count(t.file_count, 'file')}</span></span><span class="bar__track"><span class="bar__fill" data-css="width:${Math.max(1, fmt.pct(t.allocated_bytes, r.file_types[0].allocated_bytes || 1)).toFixed(1)}%"></span></span><span class="bar__value num">${fmt.bytes(t.allocated_bytes)}</span></div>`)}</div>
+    </section>
+    <section class="card card--pad toolbar">
+      ${search('intel-q', S.intelFind.q, 'Filter folders and files')}
+      ${select('Type', 'intel-type', S.intelFind.type, [['', 'Any file type'], ...FILE_TYPES.map(([k, l]) => [k, l])])}
+      ${select('Sort', 'intel-sort', S.intelFind.sort, [['size', 'Largest first'], ['oldest', 'Oldest first'], ['name', 'Name']])}
+      <span class="grow"></span><button class="btn btn--ghost btn--sm" data-action="go" data-route="growth">What has grown</button>
+    </section>
     <div class="grid-2">
       <section class="card">
-        <div class="card-head card-head--pad"><h3>Largest folders</h3><span class="subtle">${r.largest_dirs.length}</span></div>
-        <div class="list">${r.largest_dirs.slice(0, 25).map((d) => dirRow(S, d))}</div>
+        <div class="card-head card-head--pad"><h3>Largest folders</h3><span class="subtle">${dirs.length}</span></div>
+        <div class="list">${dirs.slice(0, 25).map((d) => dirRow(S, d))}${dirs.length ? '' : html`<div class="row subtle">No folder matches.</div>`}</div>
       </section>
       <section class="card">
-        <div class="card-head card-head--pad"><h3>Largest files</h3><span class="subtle">${r.largest_files.length}</span></div>
-        <div class="list">${r.largest_files.slice(0, 25).map((f) => fileRow(S, f))}</div>
+        <div class="card-head card-head--pad"><h3>Largest files</h3><span class="subtle">${files.length}</span></div>
+        <div class="list">${files.slice(0, 25).map((f) => fileRow(S, f))}${files.length ? '' : html`<div class="row subtle">No file matches.</div>`}</div>
       </section>
     </div>
     <section class="card card--pad">
@@ -517,10 +542,10 @@ export function cleanupCenter(S) {
   if (!r) {
     return html`${head}<div class="card empty"><div class="empty__title">No scan in memory</div><p class="subtle">Run a Smart Scan to get cleanup candidates. Full system finds the most.</p><button class="btn btn--primary" data-action="go" data-route="scan">Start a Smart Scan</button></div>`;
   }
-  const bucket = (risk) => r.items.filter((i) => i.risk === risk).sort((a, b) => b.size - a.size);
+  const bucket = (risk) => r.items.filter((i) => i.risk === risk).sort((a, b) => onDisk(b) - onDisk(a));
   const safe = bucket('safe-to-clean'), review = bucket('review'), prot = bucket('protected');
   const uncl = intelR ? intelR.largest_dirs.filter((d) => d.safety === 'unclassified').slice(0, 40) : [];
-  const total = (a) => a.reduce((s, i) => s + i.size, 0);
+  const total = (a) => a.reduce((s, i) => s + onDisk(i), 0);
   const sel = r.items.filter((i) => S.selection.has(i.id));
   const tab = S.ccTab || 'safe';
   const list = { safe, review, protected: prot }[tab] || [];
@@ -556,16 +581,16 @@ export function cleanupCenter(S) {
 }
 
 function ccRow(S, i) {
-  const selectable = i.risk !== 'protected';
+  const selectable = canSelect(i);
   const checked = S.selection.has(i.id);
   const running = i.requires_app_closed ? S.appsRunning[i.requires_app_closed] : null;
   return html`
-    <details class="row cc-item ${checked ? 'is-selected' : ''}">
+    <details data-key="cc-${i.id}" class="row cc-item ${checked ? 'is-selected' : ''}">
       <summary class="cc-item__sum">
         ${selectable ? html`<input type="checkbox" class="check" data-action="toggle-item" data-id="${i.id}" ${checked ? raw('checked') : ''} aria-label="Select ${i.display_name}">` : html`<span class="item__lock">${raw(icon('lock', 'icon icon--sm'))}</span>`}
         <span class="item__main"><span class="item__name">${i.display_name}</span><span class="item__path mono" title="${i.path}">${sp(S, i.path)}</span></span>
         <span class="badge badge--${(fmt.RISK[i.risk] || {}).badge || 'protected'}">${(fmt.RISK[i.risk] || {}).label || i.risk}</span>
-        <span class="item__size num">${fmt.bytes(i.size)}</span>
+        <span class="item__size num">${fmt.bytes(onDisk(i))}</span>
       </summary>
       <dl class="cc-why">
         <dt>What it is</dt><dd>${i.explanation || '—'}</dd>
@@ -574,6 +599,9 @@ function ccRow(S, i) {
         <dt>Why this class</dt><dd>${{ 'safe-to-clean': 'Verified regenerable data with a known, low-risk cleanup.', review: 'Possibly unneeded, but it may matter to you — check it first.', protected: 'Personal, sensitive or essential — never removed by Mac Cleaner.' }[i.risk]}</dd>
         <dt>If removed</dt><dd>${i.recovery || 'Moved to the Trash; restore it from there.'}</dd>
         <dt>Regenerates</dt><dd>${i.risk === 'safe-to-clean' ? 'Yes — the app or tool rebuilds it.' : 'Not guaranteed.'}</dd>
+        ${selectable ? '' : html`<dt>Can’t be selected</dt><dd>${i.skip_reason || 'Protected'}</dd>`}
+        <dt>Found by</dt><dd>${[i.scanner, ...(i.also_found_by || [])].filter(Boolean).join(', ') || '—'}</dd>
+        <dt>Changed</dt><dd>${fmt.agoSecs(i.modified) || 'Unknown'}</dd>
         <dt>App must be closed</dt><dd>${i.requires_app_closed ? `${i.requires_app_closed}${running === true ? ' — running now, quit it first' : running === false ? ' — not running' : ''}` : 'No'}</dd>
       </dl>
     </details>`;

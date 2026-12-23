@@ -86,6 +86,24 @@ git push origin v0.1.0
 
 ---
 
+## Tests
+
+```bash
+npm test                          # front end
+```
+
+```bash
+cd src-tauri && cargo test        # engine; temporary folders only
+```
+
+On a Mac, this also moves a made-up app to the Trash and puts it back:
+
+```bash
+cd src-tauri && cargo test --test e2e -- --ignored
+```
+
+`ARCHITECTURE_V4.md` explains the design and what is still unverified.
+
 ## Safety guarantees
 
 1. **`ProtectedPaths::is_allowed_for_deletion`** runs at delete time on
@@ -97,16 +115,19 @@ git push origin v0.1.0
    Application Support / AppData\Roaming, iCloud, Mail, Messages, Keychains.
 3. **Trash only** — uses the cross-platform `trash` crate. macOS → `~/.Trash`,
    Windows → Recycle Bin. Never `rm -rf`. Trash is never emptied.
+   The exception is four maintenance tasks that ask Homebrew, Docker or Xcode
+   to remove their own data; each is marked "Can't be undone" and confirmed
+   on its own.
 4. **Symlink escape check** — every item's canonical target is re-validated
    against ProtectedPaths before deletion.
 5. **Size sanity check** — if an item's on-disk size changed by more than
    10× between scan and delete, it is skipped as "changed since scan".
 6. **No hardcoded usernames** — everything derives from
    `dirs::home_dir()`, works for any logged-in user on any Mac or PC.
-7. **No sudo, no privilege escalation, no shell for destructive ops.**
-   The tiny amount of shell we still use (Homebrew inspection later) runs
-   through `CommandSafetyValidator` first.
-8. **Fully local** — no HTTP client in the tree, no analytics, no telemetry.
+7. **No sudo, no privilege escalation, no shell.** Other tools (Homebrew,
+   Docker, simctl) run from a fixed list with fixed arguments (`safety/tools.rs`).
+8. **Fully local** — the only network use is the signed updater. No analytics,
+   no telemetry.
 
 ## Scanners currently shipped
 

@@ -84,7 +84,18 @@ export const CATEGORY = {
   docker: { label: 'Docker', icon: 'layers' },
   snapshots: { label: 'System snapshots', icon: 'history' },
   'system-managed': { label: 'System managed', icon: 'settings' },
+  installer: { label: 'Installers', icon: 'download' },
+  'crash-report': { label: 'Crash reports', icon: 'alert' },
+  'build-artifact': { label: 'Build output', icon: 'code' },
+  'app-leftover': { label: 'App leftovers', icon: 'trash' },
+  application: { label: 'Applications', icon: 'apps' },
   other: { label: 'Other', icon: 'file' },
 };
 
 export const DEV_CATEGORIES = ['developer-cache', 'package-manager', 'xcode', 'docker', 'homebrew'];
+
+/** Bytes per second; null means the system did not report it. */
+export const rate = (n) => (n == null ? 'Unavailable' : `${bytes(Math.round(n))}/s`);
+export const percent = (n, d = 0) => (n == null ? 'Unavailable' : `${Number(n).toFixed(d)}%`);
+/** Unix seconds → relative time. */
+export const agoSecs = (s) => (s == null ? null : ago(s * 1000));
