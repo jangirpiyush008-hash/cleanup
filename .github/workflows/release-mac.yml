@@ -60,20 +60,16 @@ jobs:
   dmg:
     needs: check
     if: needs.check.outputs.need == 'true'
-    # Runner choice note:
-    #  - macos-14 was retired by GitHub Actions in late 2026.
-    #  - macos-15 (arm64) is the current stable runner, but on
-    #    2026-12-23/24 it was repeatedly capacity-constrained with
-    #    "The job was not acquired by Runner of type hosted" + the
-    #    official notice "Due to capacity constraints, jobs targeting
-    #    macOS arm64 runners may experience longer queue times".
-    #    Jobs got auto-cancelled after 15 min queued.
-    #  - macos-13 is Intel, a different capacity pool, more reliable
-    #    right now. The universal-binary build cross-compiles the
-    #    arm64 slice via rustup target, so output DMG is identical.
-    #    Build takes ~5 min longer. Revert to macos-15 once GitHub
-    #    announces arm64 capacity restored.
-    runs-on: macos-13
+    # Runner choice: macos-latest lets GHA pick from whatever
+    # pool has capacity. Previous attempts:
+    #  - macos-15 (arm64): auto-cancelled at 15 min queued on 2026-12-23
+    #    due to capacity ("Due to capacity constraints, jobs targeting
+    #    macOS arm64 runners may experience longer queue times").
+    #  - macos-13 (Intel): accepted the job but queued for 10 hours
+    #    before cancelling on 2026-12-23/24.
+    # macos-latest resolves to whatever GHA considers current and
+    # has broadest pool access.
+    runs-on: macos-latest
     timeout-minutes: 60
     # v3.0.2 fix: job-level env so step-level `if: env.* != ''` conditions
     # evaluate correctly. With env defined at the step level, the `if` is
